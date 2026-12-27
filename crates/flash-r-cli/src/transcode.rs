@@ -58,7 +58,36 @@ pub fn probe_video_info(input_path: &Path) -> Option<(u32, u32, u64)> {
     }
 }
 
-/// Low-DPB H.264 optimizer: tight bitrate (`1.5 Mbps` @ 720p30, `3.0 Mbps` @ 1080p30),
+/// Optimize a video if it exceeds `target_height` or `max_bitrate_bps` (or reuse existing `.opt.mp4`).
+pub fn auto_optimize_if_needed<F>(
+    input_path: &Path,
+    target_height: u32,
+    target_fps: u32,
+    drop_audio: bool,
+    on_progress: F,
+) -> Option<PathBuf>
+where
+    F: FnMut(u8),
+{
+    let name = input_path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.contains(".opt.") {
+        return None;
+    }
+    let stem = input_path.file_stem()?.to_str()?;
+    let existing_opt = input_path.with_file_name(format!("{stem}.opt.mp4"));
+    if existing_opt.exists() && std::fs::metadata(&existing_opt).map(|m| m.len() > 100_000).unwrap_or(false) {
+        return Some(existing_opt);
+    }
+    let (_w, h, est_br) = probe_video_info(input_path)?;
+    if h <= target_height && est_br <= 4_500_000 {
+        return None;
+    }
+    optimize_video_opts(input_path, target_height, target_fps, drop_audio, on_progress)
+        .ok()
+        .map(|r| r.output_path)
+}
+
+/// Low-DPB H.264 optimizer: tight bitrate (`1.5 Mbps` @ 720p30, `2.5 Mbps` @ 1080p30),
 /// Main profile, zero B-frames (smaller decoder reference pool in integrated GPU RAM),
 /// optional audio drop when wallpaper is muted.
 pub fn optimize_video_opts<F>(
@@ -114,11 +143,11 @@ where
         let out_w = ((in_w as u64 * out_h as u64 / in_h.max(1) as u64) as u32).max(2) & !1;
         // Lean wallpaper bitrate: fits comfortably in OS page cache (0 MB/s disk after first loop).
         let bitrate: u32 = if out_h <= 720 {
-            1_600_000
+            1_400_000
         } else if out_h <= 1080 {
-            3_000_000
+            2_500_000
         } else {
-            5_500_000
+            4_500_000
         };
 
         // Ask SourceReader to decode straight to NV12 at native or target size.

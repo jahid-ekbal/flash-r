@@ -4,7 +4,7 @@ use crate::net::updater::{UpdateInfo, apply_update, check_for_update};
 use crate::providers::{
     MOEWALLS_CATEGORIES, ProviderKind, list_from_provider, resolve_provider_item,
 };
-use crate::transcode::optimize_video;
+use crate::transcode::{auto_optimize_if_needed, optimize_video};
 use crate::tui::dialogs::{
     confirm, draw_progress, open_media_dialog, prompt_text, save_media_dialog, show_message,
 };
@@ -430,8 +430,9 @@ impl App {
             match run_menu(term, self.theme, &w.title, &subs, &items, "⏎/Space select   Esc/Q back", "", 0) {
                 MenuOutcome::Selected(0) => {
                     if self.ensure_downloaded(term, w) {
+                        let apply_path = self.maybe_auto_optimize(term, w);
                         self.cfg.current_wallpaper_id = w.id.clone();
-                        self.cfg.current_media_path = w.local_path.clone();
+                        self.cfg.current_media_path = apply_path;
                         let _ = self.cfg.save(&self.paths);
                         if let Err(e) = reload_or_start(&self.paths) {
                             show_message(term, self.theme, "Engine Error", &[e]);
@@ -441,6 +442,7 @@ impl App {
                 MenuOutcome::Selected(1) => preview_entry(term, self.theme, w),
                 MenuOutcome::Selected(2) => {
                     if self.ensure_downloaded(term, w) {
+                        let apply_path = self.maybe_auto_optimize(term, w);
                         let mons = enumerate_monitors();
                         let mut mitems: Vec<MenuItem> = mons
                             .iter()
@@ -450,7 +452,7 @@ impl App {
                         if let MenuOutcome::Selected(mi) = run_menu(term, self.theme, "Assign to Monitor", &[], &mitems, "⏎ select   Esc cancel", "", 0)
                             && mi < mons.len()
                         {
-                            self.cfg.monitors.insert(mons[mi].device.clone(), w.local_path.clone());
+                            self.cfg.monitors.insert(mons[mi].device.clone(), apply_path);
                             self.cfg.mode = LayoutMode::PerMonitor;
                             let _ = self.cfg.save(&self.paths);
                             let _ = reload_or_start(&self.paths);
@@ -507,6 +509,24 @@ impl App {
                 _ => break,
             }
         }
+    }
+
+    fn maybe_auto_optimize(&self, term: &TerminalGuard, w: &WallpaperEntry) -> String {
+        if self.cfg.auto_optimize && w.kind == MediaKind::Video && !w.local_path.is_empty() {
+            let target_h = if self.cfg.low_end_mode { 720 } else { 1080 };
+            if let Some(opt_path) = auto_optimize_if_needed(
+                Path::new(&w.local_path),
+                target_h,
+                self.cfg.target_fps,
+                self.cfg.mute_by_default,
+                |pct| {
+                    draw_progress(term, self.theme, "Auto-Optimizing for Low RAM/GPU", &w.title, pct);
+                },
+            ) {
+                return opt_path.to_string_lossy().to_string();
+            }
+        }
+        w.local_path.clone()
     }
 
     fn ensure_downloaded(&self, term: &TerminalGuard, w: &mut WallpaperEntry) -> bool {

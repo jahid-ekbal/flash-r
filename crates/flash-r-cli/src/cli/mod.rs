@@ -2,7 +2,7 @@ use crate::doctor::run_doctor;
 use crate::net::http::HttpClient;
 use crate::net::updater::{apply_update, check_for_update};
 use crate::providers::{ProviderKind, list_from_provider, resolve_provider_item};
-use crate::transcode::{optimize_video, optimize_video_opts, probe_video_info};
+use crate::transcode::{auto_optimize_if_needed, optimize_video};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{Shell, generate};
 use flash_r_common::autostart;
@@ -208,27 +208,19 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
         Commands::Set { target, monitor, mode, scaling } => {
             let mut cfg = Config::load(paths);
             let mut media_path = resolve_target_path(paths, &target)?;
-            // Smart auto-optimize: downscale 4K / high-bitrate loops (> 6 Mbps) to match screen res.
+            // Smart auto-optimize: downscale 4K / high-bitrate loops (> 4.5 Mbps) to lean 1080p30.
             if cfg.auto_optimize
-                && !media_path.to_ascii_lowercase().contains(".opt.")
                 && matches!(flash_r_common::media_types::classify_media_file(std::path::Path::new(&media_path)), Some(MediaKind::Video))
-                && let Some((w, h, est_br)) = probe_video_info(std::path::Path::new(&media_path))
-                && (h > 1080 || est_br > 6_000_000)
             {
                 let target_h = if cfg.low_end_mode { 720 } else { 1080 };
-                let stem = std::path::Path::new(&media_path).file_stem().and_then(|s| s.to_str()).unwrap_or("video");
-                let existing_opt = std::path::Path::new(&media_path).with_file_name(format!("{stem}.opt.mp4"));
-                if existing_opt.exists() {
-                    media_path = existing_opt.to_string_lossy().to_string();
-                } else if let Ok(res) = optimize_video_opts(
+                if let Some(opt_path) = auto_optimize_if_needed(
                     std::path::Path::new(&media_path),
                     target_h,
                     cfg.target_fps,
                     cfg.mute_by_default,
                     |_| {},
                 ) {
-                    let _ = (w, h);
-                    media_path = res.output_path.to_string_lossy().to_string();
+                    media_path = opt_path.to_string_lossy().to_string();
                 }
             }
             if let Some(m) = mode {
@@ -438,6 +430,16 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
                 let mut lib = LibraryFile::load(paths);
                 lib.upsert(chosen.clone());
                 lib.save(paths).map_err(|e| e.to_string())?;
+                if cfg.auto_optimize && chosen.kind == MediaKind::Video {
+                    let target_h = if cfg.low_end_mode { 720 } else { 1080 };
+                    let _ = auto_optimize_if_needed(
+                        std::path::Path::new(&chosen.local_path),
+                        target_h,
+                        cfg.target_fps,
+                        cfg.mute_by_default,
+                        |_| {},
+                    );
+                }
                 emit(cli.json, &chosen, &format!("Downloaded '{}' ({:.1} MB)", chosen.title, chosen.size_mb));
             }
         }

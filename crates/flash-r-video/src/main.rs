@@ -42,9 +42,10 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact};
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::Threading::{
-    OpenEventW, OpenProcess, PROCESS_SYNCHRONIZE, SYNCHRONIZATION_ACCESS_RIGHTS,
-    SetProcessWorkingSetSize, WaitForSingleObject,
+    GetCurrentProcess, OpenEventW, OpenProcess, PROCESS_SYNCHRONIZE,
+    SYNCHRONIZATION_ACCESS_RIGHTS, SetProcessWorkingSetSize, WaitForSingleObject,
 };
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -320,6 +321,7 @@ fn run_direct_reader<F: Fn() -> bool>(
         let mut clock_start = Instant::now();
         let mut pts_start = args.resume_pts;
         let mut last_present = Instant::now() - Duration::from_secs(1);
+        let mut last_trim = Instant::now();
         let mut trimmed_once = false;
         let mut msg = MSG::default();
 
@@ -400,13 +402,20 @@ fn run_direct_reader<F: Fn() -> bool>(
                     last_present = Instant::now();
                     if !trimmed_once {
                         trimmed_once = true;
-                        // Single-shot trim right after initial pipeline warmup sheds setup pages.
-                        let _ = HeapCompact(GetProcessHeap().unwrap_or_default(), HEAP_FLAGS(0));
-                        let _ = SetProcessWorkingSetSize(
-                            windows::Win32::System::Threading::GetCurrentProcess(),
-                            usize::MAX,
-                            usize::MAX,
-                        );
+                        last_trim = Instant::now();
+                        trim_cold_pages();
+                    } else if last_trim.elapsed() >= Duration::from_secs(4) {
+                        last_trim = Instant::now();
+                        // Gently shed cold driver/setup pages if working set grew above 12 MB.
+                        let mut pmc = PROCESS_MEMORY_COUNTERS {
+                            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                            ..Default::default()
+                        };
+                        if GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb).is_ok()
+                            && pmc.WorkingSetSize > 12 * 1024 * 1024
+                        {
+                            trim_cold_pages();
+                        }
                     }
                 }
             }
@@ -540,6 +549,13 @@ unsafe fn create_swapchain(
         };
         let sc = factory.CreateSwapChainForHwnd(device, hwnd, &fb, None, None).map_err(|e| e.to_string())?;
         Ok((sc, None))
+    }
+}
+
+fn trim_cold_pages() {
+    unsafe {
+        let _ = HeapCompact(GetProcessHeap().unwrap_or_default(), HEAP_FLAGS(0));
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }
 

@@ -70,13 +70,13 @@ Measured on **Windows 11 Build 26300 (26H2)** · 20 logical cores · 15 GB RAM �
 
 | Mode | TaskMgr Private WS | Total WS | Commit | Disk | CPU | GPU (Decode / Proc / 3D) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Paused / Maximized / Fullscreen (`flash-r-engine`)** | **0.27 MB** | **1.07 MB** | **1.83 MB** | **0 MB/s** | **0%** | **0% / 0% / 0%** (`flash-r-video` exited!) |
-| **Active `1080p30` Opt. (`flash-r-engine` + `flash-r-video`)** | **0.41 + 20.73 MB** *(17.5 MB w/o sync wait)* | **2.19 + 26.23 MB** | 1.83 + 154.8 MB | **0.82 MB/s** | **0.21%** | **2.85% / 2.48% / 0%** |
-| **Before Optimization: Raw 4K Screenshot (`64.8 MB`)** | **305.0 MB** *(peak)* | — | — | **6.1 MB/s** | 0.3% | **19.2% / 10.8% / 0%** (steady) |
-| **Before Optimization: Monolithic `MFMediaEngine` (`1080p30`)** | 74.98 MB | 97.46 MB | 225.0 MB | cached | 0% | 0.96% / 0.11% / 0% |
+| **Paused / Maximized / Fullscreen (`flash-r-engine`)** | **0.20 MB** | **0.78 MB** | **1.73 MB** | **0 MB/s** | **0%** | **0% / 0% / 0%** (`flash-r-video` exited!) |
+| **Active `1080p30` `White Dragon` (`3.56 MB` opt.)** | **0.40 + 6.42 MB** *(**6.82 MB total!**)* | **2.17 + 11.61 MB** | 1.83 + 126.3 MB | **0.28 MB/s** | **0.11%** | **1.66% / 1.83% / 0%** |
+| **Before Trim/TUI Auto-Opt: Raw `White Dragon` (`24.77 MB`)** | 0.6 + 73.0 MB *(77.5 MB w/ TUI)* | — | — | 1.4 MB/s | 0.2% | — |
+| **Before Split: Raw 4K `Dark Night Flowers` (`64.8 MB`)** | **305.0 MB** *(peak)* | — | — | **6.1 MB/s** | 0.3% | **19.2% / 10.8% / 0%** (steady) |
 | **Animated GIF (streaming)** | **~2.0 MB** | 12.47 MB | — | 0 MB/s | **0.02%** | **0% / 0% / 0%** |
 
-> *Architecture Win:* Splitting video into the ephemeral `flash-r-video.exe` helper (direct `IMFSourceReader` + NV12 `ID3D11VideoProcessorBlt`, **no `MFMediaEngine.dll`**) plus low-DPB `1080p30` auto-optimization (**64.8 MB → 5.08 MB**) cut active Task Manager RAM **~15×** (`305 MB → 21 MB`), disk I/O **~7.4×**, GPU **~8×** (with **0% 3D**), and dropped paused/app-open RAM all the way to **`0.27 MB`**.
+> *Architecture Win:* Splitting video into the ephemeral `flash-r-video.exe` helper (direct `IMFSourceReader` + NV12 `ID3D11VideoProcessorBlt`, **no `MFMediaEngine.dll`**), auto-optimizing across **both CLI and TUI** (`24.77 MB → 3.56 MB` / `64.8 MB → 5.08 MB`), and threshold-based cold-page trimming dropped active full-`1080p30` Task Manager RAM from **`305.0 MB → 6.82 MB` (44.7× lower!)** and paused/app-open RAM to **`0.20 MB`**.
 
 ---
 
