@@ -3,6 +3,7 @@ use flash_r_common::media_types::{ScalingMode, compute_draw_rect, parse_hex_colo
 use flash_r_common::to_wide;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HANDLE, HWND, RECT};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_10_0,
@@ -154,6 +155,7 @@ pub struct VideoPlayer {
     dst_w: u32,
     dst_h: u32,
     last_pts: i64,
+    last_present: Instant,
     saved_pts_sec: f64,
     seek_pending: Option<f64>,
     media_path: String,
@@ -228,6 +230,7 @@ impl VideoPlayer {
             dst_w: w,
             dst_h: h,
             last_pts: i64::MIN,
+            last_present: Instant::now() - Duration::from_secs(1),
             saved_pts_sec: resume_pts_sec,
             seek_pending: if resume_pts_sec > 0.2 {
                 Some(resume_pts_sec)
@@ -320,6 +323,13 @@ impl VideoPlayer {
             }
         }
 
+        let min_interval = Duration::from_micros(1_000_000 / target_fps.clamp(15, 120) as u64);
+        let since_last = self.last_present.elapsed();
+        if since_last < min_interval {
+            std::thread::sleep((min_interval - since_last).min(Duration::from_millis(16)));
+            return false;
+        }
+
         if let Some(wait_h) = self.waitable_obj {
             let wait_ms = (1000 / target_fps.max(15)).clamp(8, 33);
             unsafe {
@@ -383,6 +393,7 @@ impl VideoPlayer {
                 .is_ok()
             {
                 let _ = self.swapchain.Present(1, windows::Win32::Graphics::Dxgi::DXGI_PRESENT(0));
+                self.last_present = Instant::now();
                 self.saved_pts_sec = self.engine.GetCurrentTime();
                 return true;
             }

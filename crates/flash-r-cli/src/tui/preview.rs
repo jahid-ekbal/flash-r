@@ -12,8 +12,8 @@ use windows::Win32::Graphics::Imaging::{
     WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::Media::MediaFoundation::{
-    IMFMediaType, IMFSourceReader, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_VERSION, MFCreateMediaType,
+    IMFMediaType, IMFSourceReader, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+    MF_MT_SUBTYPE, MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_VERSION, MFCreateMediaType,
     MFCreateSourceReaderFromURL, MFMediaType_Video, MFShutdown, MFStartup, MFVideoFormat_RGB32,
 };
 use windows::Win32::System::Com::{
@@ -119,6 +119,9 @@ pub fn preview_video_live(
         let packed = cur.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or((640u64 << 32) | 360);
         let src_w = ((packed >> 32) as u32).max(1) as usize;
         let src_h = ((packed & 0xFFFF_FFFF) as u32).max(1) as usize;
+        let raw_stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or((src_w * 4) as u32) as i32;
+        let bottom_up = raw_stride < 0;
+        let stride = raw_stride.unsigned_abs().max((src_w * 4) as u32) as usize;
 
         let scale = ((max_w as f64) / (src_w as f64)).min((max_h_px as f64) / (src_h as f64)).min(1.0);
         let dst_w = ((src_w as f64 * scale) as usize).max(8);
@@ -129,8 +132,21 @@ pub fn preview_video_live(
         let frame_budget = Duration::from_millis(66); // ~15 FPS preview keeps console snappy
 
         loop {
-            if let Some(Key::Esc | Key::Enter | Key::Space | Key::Char(_)) = term.poll_key() {
-                break;
+            if let Some(k) = term.poll_key() {
+                if matches!(k, Key::Char('o') | Key::Char('O')) {
+                    let op = to_wide("open");
+                    let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                        None,
+                        PCWSTR(op.as_ptr()),
+                        PCWSTR(url_w.as_ptr()),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                    );
+                }
+                if matches!(k, Key::Esc | Key::Enter | Key::Space | Key::Char(_)) {
+                    break;
+                }
             }
             let mut flags = 0u32;
             let mut sample = None;
@@ -160,11 +176,9 @@ pub fn preview_video_live(
                 continue;
             }
             let raw = std::slice::from_raw_parts(ptr, cur_len as usize);
-            let stride = src_w * 4;
             for dy in 0..dst_h {
                 let sy = (dy * src_h / dst_h).min(src_h - 1);
-                // RGB32 in MF is bottom-up when stride > 0; check buffer bounds safely.
-                let mem_y = src_h - 1 - sy;
+                let mem_y = if bottom_up { src_h - 1 - sy } else { sy };
                 for dx in 0..dst_w {
                     let sx = (dx * src_w / dst_w).min(src_w - 1);
                     let si = mem_y * stride + sx * 4;

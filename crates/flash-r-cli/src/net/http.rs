@@ -182,6 +182,19 @@ impl HttpClient {
         &self,
         url: &str,
         dest: &Path,
+        progress: F,
+    ) -> Result<u64, String>
+    where
+        F: FnMut(u64, u64),
+    {
+        self.download_file_with_headers(url, dest, &[], progress)
+    }
+
+    pub fn download_file_with_headers<F>(
+        &self,
+        url: &str,
+        dest: &Path,
+        extra_headers: &[(&str, &str)],
         mut progress: F,
     ) -> Result<u64, String>
     where
@@ -220,7 +233,25 @@ impl HttpClient {
                 return Err("WinHttpOpenRequest failed".to_string());
             }
 
-            let ok = WinHttpSendRequest(req, None, None, 0, 0, 0).is_ok()
+            let mut hdr_buf = String::new();
+            for (k, v) in extra_headers {
+                hdr_buf.push_str(k);
+                hdr_buf.push_str(": ");
+                hdr_buf.push_str(v);
+                hdr_buf.push_str("\r\n");
+            }
+            let hdr_w: Vec<u16> = if hdr_buf.is_empty() {
+                Vec::new()
+            } else {
+                hdr_buf.encode_utf16().collect()
+            };
+            let hdr_opt = if hdr_w.is_empty() {
+                None
+            } else {
+                Some(hdr_w.as_slice())
+            };
+
+            let ok = WinHttpSendRequest(req, hdr_opt, None, 0, 0, 0).is_ok()
                 && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
             if !ok {
                 let _ = WinHttpCloseHandle(req);
@@ -408,4 +439,29 @@ pub fn sha256_file_hex(path: &Path) -> Result<String, String> {
         hasher.update(&buf[..n]);
     }
     Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Infer a safe playable media extension from a URL (never returns `.php` / `.html`).
+pub fn infer_media_ext(url: &str, default_ext: &str) -> String {
+    let clean = url.split('?').next().unwrap_or(url).split('#').next().unwrap_or(url);
+    if let Some(ext) = Path::new(clean).extension().and_then(|e| e.to_str()) {
+        let lc = ext.to_ascii_lowercase();
+        if matches!(
+            lc.as_str(),
+            "mp4" | "webm" | "mov" | "mkv" | "m4v" | "avi" | "wmv" | "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" | "apng"
+        ) {
+            return lc;
+        }
+    }
+    default_ext.to_string()
+}
+
+pub fn provider_headers(url: &str) -> Vec<(&'static str, &'static str)> {
+    if url.contains("moewalls.com") {
+        vec![("Referer", "https://moewalls.com/")]
+    } else if url.contains("steamcommunity.com") {
+        vec![("Referer", "https://steamcommunity.com/")]
+    } else {
+        Vec::new()
+    }
 }

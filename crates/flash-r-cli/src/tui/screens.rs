@@ -338,7 +338,9 @@ impl App {
                 MenuOutcome::Selected(idx) => {
                     if idx < entries.len() {
                         let mut chosen = entries[idx].clone();
-                        let _ = resolve_provider_item(self.provider, &self.cfg, &self.paths, &mut chosen);
+                        if let Err(e) = resolve_provider_item(self.provider, &self.cfg, &self.paths, &mut chosen) {
+                            show_message(term, self.theme, "Resolve Notice", &[e]);
+                        }
                         self.screen_detail(term, &mut chosen);
                     } else if !entries.is_empty() && idx == entries.len() {
                         limit = (limit + self.cfg.library_count as usize).min(120);
@@ -515,19 +517,18 @@ impl App {
             show_message(term, self.theme, "Download Error", &["No download URL available.".into()]);
             return false;
         }
-        let ext = w
-            .download_url
-            .split('?')
-            .next()
-            .and_then(|u| Path::new(u).extension())
-            .and_then(|e| e.to_str())
-            .unwrap_or("mp4")
-            .to_ascii_lowercase();
+        let default_ext = match w.kind {
+            MediaKind::Image => "png",
+            MediaKind::Animated => "gif",
+            MediaKind::Video => "mp4",
+        };
+        let ext = crate::net::http::infer_media_ext(&w.download_url, default_ext);
+        let headers = crate::net::http::provider_headers(&w.download_url);
         let dest = self.paths.wallpapers_dir.join(format!("{}.{}", sanitize_slug(&w.id), ext));
         let Ok(client) = HttpClient::new() else {
             return false;
         };
-        match client.download_file(&w.download_url, &dest, |got, total| {
+        match client.download_file_with_headers(&w.download_url, &dest, &headers, |got, total| {
             let pct = if total > 0 { ((got * 100) / total).min(100) as u8 } else { 50 };
             draw_progress(term, self.theme, "Downloading Wallpaper", &format!("{:.1} MB", got as f64 / (1024.0 * 1024.0)), pct);
         }) {

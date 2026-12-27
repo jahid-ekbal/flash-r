@@ -393,25 +393,21 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
         Commands::Download { source, query } => {
             let kind = ProviderKind::parse(&source).ok_or("Unknown source (moewalls|pexels|steam|catalog)")?;
             let cfg = Config::load(paths);
-            let mut list = list_from_provider(kind, &cfg, paths, "", &query, 10)?;
-            let mut chosen = list
-                .drain(..)
-                .find(|w| w.id.eq_ignore_ascii_case(&query) || w.title.to_ascii_lowercase().contains(&query.to_ascii_lowercase()))
-                .ok_or_else(|| format!("No match found for '{query}' in {source}"))?;
+            let mut chosen = find_download_candidate(kind, &cfg, paths, &query)?;
             resolve_provider_item(kind, &cfg, paths, &mut chosen)?;
             if chosen.local && !chosen.local_path.is_empty() {
                 emit(cli.json, &chosen, &format!("Already local: {}", chosen.local_path));
             } else {
-                let ext = chosen
-                    .download_url
-                    .split('?')
-                    .next()
-                    .and_then(|u| std::path::Path::new(u).extension())
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("mp4");
+                let default_ext = match chosen.kind {
+                    MediaKind::Image => "png",
+                    MediaKind::Animated => "gif",
+                    MediaKind::Video => "mp4",
+                };
+                let ext = crate::net::http::infer_media_ext(&chosen.download_url, default_ext);
+                let headers = crate::net::http::provider_headers(&chosen.download_url);
                 let dest = paths.wallpapers_dir.join(format!("{}.{}", sanitize_slug(&chosen.id), ext));
                 let client = HttpClient::new()?;
-                let bytes = client.download_file(&chosen.download_url, &dest, |_, _| {})?;
+                let bytes = client.download_file_with_headers(&chosen.download_url, &dest, &headers, |_, _| {})?;
                 chosen.local = true;
                 chosen.local_path = dest.to_string_lossy().to_string();
                 chosen.size_mb = bytes as f64 / (1024.0 * 1024.0);
@@ -435,6 +431,16 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
                 let mut cfg = Config::load(paths);
                 cfg.set_key(&key, &value)?;
                 cfg.save(paths).map_err(|e| e.to_string())?;
+                if is_engine_running() {
+                    let k = key.to_ascii_lowercase().replace(['-', '_'], "");
+                    let _ = match k.as_str() {
+                        "autopausemode" => send_request(&IpcRequest::SetAutoPause { mode: cfg.auto_pause_mode }),
+                        "mutebydefault" | "mute" => send_request(&IpcRequest::SetMute { muted: cfg.mute_by_default }),
+                        "volume" => send_request(&IpcRequest::SetVolume { volume: cfg.volume }),
+                        "playbackspeed" | "speed" => send_request(&IpcRequest::SetSpeed { speed: cfg.playback_speed }),
+                        _ => send_request(&IpcRequest::Reload),
+                    };
+                }
                 emit(cli.json, &serde_json::json!({"ok": true, "key": key, "value": value}), &format!("{key} = {value}"));
             }
             ConfigAction::Reset => {
@@ -505,6 +511,68 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn find_download_candidate(
+    kind: ProviderKind,
+    cfg: &Config,
+    paths: &AppPaths,
+    query: &str,
+) -> Result<flash_r_common::library::WallpaperEntry, String> {
+    let q = query.trim();
+    // Handle direct Steam Workshop ID (`sw-12345`) or URL.
+    if kind == ProviderKind::Steam {
+        if let Some(digits) = q.strip_prefix("sw-").filter(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())) {
+            return Ok(flash_r_common::library::WallpaperEntry {
+                id: format!("sw-{digits}"),
+                title: format!("Workshop #{digits}"),
+                author: "Steam Workshop".to_string(),
+                kind: MediaKind::Video,
+                source: "steam".to_string(),
+                local: false,
+                local_path: String::new(),
+                preview_url: String::new(),
+                preview_video_url: String::new(),
+                download_url: format!("https://steamcommunity.com/sharedfiles/filedetails/?id={digits}"),
+                resolution: String::new(),
+                size_mb: 0.0,
+                tags: vec!["steam".to_string()],
+            });
+        }
+    }
+    // Handle direct MoeWalls ID (`mw-slug`) or full URL by searching cleaned slug tokens first.
+    let search_terms = if kind == ProviderKind::MoeWalls && q.starts_with("mw-") {
+        q.trim_start_matches("mw-").replace('-', " ")
+    } else if q.starts_with("http://") || q.starts_with("https://") {
+        return Ok(flash_r_common::library::WallpaperEntry {
+            id: sanitize_slug(q.rsplit('/').next().unwrap_or("wallpaper")),
+            title: sanitize_slug(q.rsplit('/').next().unwrap_or("wallpaper")),
+            author: kind.label().to_string(),
+            kind: MediaKind::Video,
+            source: kind.label().to_ascii_lowercase(),
+            local: false,
+            local_path: String::new(),
+            preview_url: String::new(),
+            preview_video_url: String::new(),
+            download_url: q.to_string(),
+            resolution: String::new(),
+            size_mb: 0.0,
+            tags: Vec::new(),
+        });
+    } else {
+        q.to_string()
+    };
+
+    let mut list = list_from_provider(kind, cfg, paths, "", &search_terms, 24)?;
+    let ql = q.to_ascii_lowercase();
+    let stl = search_terms.to_ascii_lowercase();
+    if let Some(found) = list
+        .drain(..)
+        .find(|w| w.id.eq_ignore_ascii_case(q) || w.title.to_ascii_lowercase().contains(&ql) || w.title.to_ascii_lowercase().contains(&stl))
+    {
+        return Ok(found);
+    }
+    Err(format!("No match found for '{query}' in {}", kind.label()))
 }
 
 fn resolve_target_path(paths: &AppPaths, target: &str) -> Result<String, String> {

@@ -89,7 +89,7 @@ fn emit(level: &str, msg: &str, flush_now: bool) {
 }
 
 pub fn info(msg: &str) {
-    emit("INFO", msg, false);
+    emit("INFO", msg, true);
 }
 
 pub fn warn(msg: &str) {

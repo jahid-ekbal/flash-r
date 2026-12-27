@@ -534,6 +534,7 @@ impl Engine {
             IpcRequest::SetAutoPause { mode } => {
                 self.cfg.set_auto_pause_mode(mode);
                 let _ = self.cfg.save(&self.paths);
+                self.last_occlusion_check = Instant::now() - Duration::from_secs(10);
                 IpcResponse::ok(format!("auto-pause={}", mode.as_str()))
             }
             IpcRequest::Reload => {

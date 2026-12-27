@@ -173,7 +173,8 @@ pub fn resolve(cfg: &Config, paths: &AppPaths, entry: &mut WallpaperEntry) -> Re
         if let Some(tok_end) = html[tok_start..].find('"') {
             let token = &html[tok_start..tok_start + tok_end];
             if !token.is_empty() {
-                resolved = format!("https://go.moewalls.com/download.php?video={}", url_encode(token));
+                // `data-url` is already percent-encoded by MoeWalls (e.g. trailing `%3D`); do not double-encode.
+                resolved = format!("https://go.moewalls.com/download.php?video={token}");
             }
         }
     }

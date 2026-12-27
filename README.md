@@ -72,11 +72,13 @@ Measured on **Windows 11 Build 26300 (26H2)** · 20 logical cores · 15 GB RAM �
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Idle Engine (trimmed)** | **2.02 MB** | **0.55 – 0.80 MB** | **0.80 MB** | **0%** | **0%** |
 | **Animated GIF (streaming)** | **2.07 MB** | **12.47 MB** | **12.47 MB** | **0.02%** | **0%** |
-| **Active MP4 Video (`flower.mp4`)** | **138.19 MB** *(incl. MF + GPU driver)* | **121.78 MB** | **122.23 MB** | **0.05%** | **3.86%** |
-| **Active Optimized `.opt.mp4` (`640×360`)** | **132.70 MB** *(incl. MF + GPU driver)* | **116.57 MB** | **116.64 MB** | **0%** | **3.74%** |
+| **Active CC0 MP4 (`960×540`)** | **138.19 MB** *(incl. MF + GPU driver)* | **121.78 MB** | **122.23 MB** | **0.05%** | **3.86%** |
+| **Active Optimized MP4 (`640×360`)** | **132.70 MB** *(incl. MF + GPU driver)* | **116.57 MB** | **116.64 MB** | **0%** | **3.74%** |
+| **Active MoeWalls Optimized (`1080p30`, 13.45 MB)** | **159.62 MB** *(incl. MF + GPU driver)* | **115.33 MB** | **115.52 MB** | **0%** | **13.35%** *(0% 3D)* |
+| **Active MoeWalls Raw (`4K`, 64.8 MB)** | **222.55 – 238.38 MB** *(incl. MF + GPU driver)* | **158.18 – 232.79 MB** | **249.21 MB** | **0.37 – 0.76%** | **41 – 44.5%** *(0% 3D)* |
 | **Deep-Sleep Paused Video (`d3d` released)** | **39.86 MB** *(down 70%)* | **0.94 – 3.36 MB** | **3.36 MB** | **0%** | **0%** |
 
-> *Note:* During active hardware video decoding, Windows Media Foundation and the integrated Intel GPU driver allocate video-surface commit memory inside the process address space. On pause/occlusion past the deep-sleep timeout, `Flash-R` releases the decoder and D3D11 device while retaining the exact playback timestamp (`pts`), dropping Working Set under **1–3.4 MB** and CPU/GPU to **0%**.
+> *Tip:* Run `flash-r optimize <path> --height 1080` on 4K downloads. On `mw-dark-night-flowers.mp4`, downscaling 4K (64.8 MB) → 1080p (13.45 MB) reduced GPU usage **3.3×** (44.5% → 13.35%) and cut Working Set in half while keeping 3D GPU usage at **0%**. During pause/occlusion past the deep-sleep timeout, `Flash-R` releases the decoder and D3D11 device while retaining the exact playback timestamp (`pts`), dropping Working Set under **1–3.4 MB** and CPU/GPU to **0%**.
 
 ---
 
