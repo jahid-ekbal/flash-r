@@ -2,11 +2,14 @@ use crate::doctor::run_doctor;
 use crate::net::http::HttpClient;
 use crate::net::updater::{apply_update, check_for_update};
 use crate::providers::{ProviderKind, list_from_provider, resolve_provider_item};
-use crate::transcode::{auto_optimize_if_needed, optimize_video};
+use crate::transcode::{
+    find_original_source, optimize_video, resolve_media_for_profile,
+    resolve_media_for_profile_checked,
+};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{Shell, generate};
 use flash_r_common::autostart;
-use flash_r_common::config::{Config, LayoutMode};
+use flash_r_common::config::{Config, LayoutMode, QualityProfile};
 use flash_r_common::hardware::detect_hardware;
 use flash_r_common::ipc::{
     IpcRequest, is_engine_running, reload_or_start, send_request, spawn_engine, stop_engine,
@@ -147,6 +150,10 @@ pub enum Commands {
         #[arg(value_enum)]
         action: AutostartAction,
     },
+    /// List all 9 quality profiles with expected Active/Idle RAM brackets
+    Profiles,
+    /// Switch active quality profile (re-generates .opt.mp4 or poster from original)
+    Profile { name: String },
     /// Show detected hardware, GPU VRAM, and codec support
     Hardware,
     /// Check or apply SHA-256 verified updates
@@ -208,20 +215,15 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
         Commands::Set { target, monitor, mode, scaling } => {
             let mut cfg = Config::load(paths);
             let mut media_path = resolve_target_path(paths, &target)?;
-            // Smart auto-optimize: downscale 4K / high-bitrate loops (> 4.5 Mbps) to lean 1080p30.
-            if cfg.auto_optimize
-                && matches!(flash_r_common::media_types::classify_media_file(std::path::Path::new(&media_path)), Some(MediaKind::Video))
-            {
-                let target_h = if cfg.low_end_mode { 720 } else { 1080 };
-                if let Some(opt_path) = auto_optimize_if_needed(
+            if matches!(flash_r_common::media_types::classify_media_file(std::path::Path::new(&media_path)), Some(MediaKind::Video)) {
+                media_path = resolve_media_for_profile(
                     std::path::Path::new(&media_path),
-                    target_h,
-                    cfg.target_fps,
+                    cfg.profile,
                     cfg.mute_by_default,
                     |_| {},
-                ) {
-                    media_path = opt_path.to_string_lossy().to_string();
-                }
+                )
+                .to_string_lossy()
+                .to_string();
             }
             if let Some(m) = mode {
                 cfg.mode = LayoutMode::parse(&m).ok_or("Invalid mode (span|per-monitor|clone)")?;
@@ -430,12 +432,10 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
                 let mut lib = LibraryFile::load(paths);
                 lib.upsert(chosen.clone());
                 lib.save(paths).map_err(|e| e.to_string())?;
-                if cfg.auto_optimize && chosen.kind == MediaKind::Video {
-                    let target_h = if cfg.low_end_mode { 720 } else { 1080 };
-                    let _ = auto_optimize_if_needed(
+                if chosen.kind == MediaKind::Video {
+                    let _ = resolve_media_for_profile(
                         std::path::Path::new(&chosen.local_path),
-                        target_h,
-                        cfg.target_fps,
+                        cfg.profile,
                         cfg.mute_by_default,
                         |_| {},
                     );
@@ -490,6 +490,71 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
                 emit(cli.json, &serde_json::json!({"enabled": en, "command": cmd}), &format!("Autostart: {} {}", if en { "enabled" } else { "disabled" }, cmd));
             }
         },
+        Commands::Profiles => {
+            let cfg = Config::load(paths);
+            let list: Vec<serde_json::Value> = QualityProfile::ALL
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "id": p.id(),
+                        "label": p.label(),
+                        "description": p.description(),
+                        "ram_range": p.ram_range_label(),
+                        "target_height": p.target_height(),
+                        "target_fps": p.target_fps(),
+                        "encode_bitrate_mbps": (p.encode_bitrate() as f64) / 1_000_000.0,
+                        "active": *p == cfg.profile,
+                    })
+                })
+                .collect();
+            let text = QualityProfile::ALL
+                .iter()
+                .map(|p| {
+                    let mark = if *p == cfg.profile { "❯" } else { " " };
+                    format!("{mark} {:<9} {}  [{}]  — {}", p.id(), p.label(), p.ram_range_label(), p.description())
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            emit(cli.json, &list, &text);
+        }
+        Commands::Profile { name } => {
+            let prof = QualityProfile::parse(&name).ok_or_else(|| {
+                "Unknown profile. Run `flash-r profiles` to see all 9 options.".to_string()
+            })?;
+            let mut cfg = Config::load(paths);
+            cfg.profile = prof;
+            if prof != QualityProfile::Static && prof != QualityProfile::Original {
+                cfg.target_fps = prof.target_fps();
+            }
+            cfg.auto_optimize = prof != QualityProfile::Original;
+            let was_running = is_engine_running();
+            let mut updated_media = cfg.current_media_path.clone();
+            if !cfg.current_media_path.is_empty() {
+                let orig = find_original_source(std::path::Path::new(&cfg.current_media_path));
+                if orig.exists()
+                    && matches!(flash_r_common::media_types::classify_media_file(&orig), Some(MediaKind::Video))
+                {
+                    updated_media = resolve_media_for_profile_checked(&orig, prof, cfg.mute_by_default, |_| {})?
+                        .to_string_lossy()
+                        .to_string();
+                    cfg.current_media_path = updated_media.clone();
+                }
+            }
+            cfg.save(paths).map_err(|e| e.to_string())?;
+            if was_running {
+                let _ = reload_or_start(paths);
+            }
+            emit(
+                cli.json,
+                &serde_json::json!({
+                    "ok": true,
+                    "profile": prof.id(),
+                    "ram_range": prof.ram_range_label(),
+                    "media_path": updated_media,
+                }),
+                &format!("Profile set to {} [{}] -> {}", prof.id(), prof.ram_range_label(), updated_media),
+            );
+        }
         Commands::Hardware => {
             let hw = detect_hardware();
             let text = format!(

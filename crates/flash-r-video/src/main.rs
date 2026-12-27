@@ -20,6 +20,9 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Multithread, ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoDevice,
     ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
 };
+use windows::Win32::Graphics::DirectComposition::{
+    DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
+};
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_RATIONAL,
     DXGI_SAMPLE_DESC,
@@ -204,7 +207,8 @@ fn run_direct_reader<F: Fn() -> bool>(
         MFStartup(MF_VERSION, 0).map_err(|e| format!("MFStartup: {e}"))?;
 
         let (device, context, dxgi_mgr, _reset_tok) = init_d3d11_and_dxgi()?;
-        let (swapchain, wait_h) = create_swapchain(&device, hwnd, args.w as u32, args.h as u32)?;
+        let (swapchain, wait_h, _dcomp_keepalive, nv12_sc) =
+            create_swapchain_prefer_nv12(&device, hwnd, args.w as u32, args.h as u32)?;
 
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 4).map_err(|e| e.to_string())?;
@@ -311,9 +315,30 @@ fn run_direct_reader<F: Fn() -> bool>(
             },
         };
         let mut out_view = None;
-        vdev.CreateVideoProcessorOutputView(&backbuf, &vp_enum, &out_view_desc, Some(&mut out_view))
-            .map_err(|e| format!("CreateVideoProcessorOutputView: {e}"))?;
-        let out_view = out_view.ok_or("out_view null")?;
+        let (swapchain, wait_h, _dcomp_keepalive, backbuf, out_view) = if vdev
+            .CreateVideoProcessorOutputView(&backbuf, &vp_enum, &out_view_desc, Some(&mut out_view))
+            .is_ok()
+            && let Some(ov) = out_view
+        {
+            (swapchain, wait_h, _dcomp_keepalive, backbuf, ov)
+        } else if nv12_sc {
+            // Driver declined NV12 VPOV -> fall back cleanly to proven BGRA flip swapchain.
+            drop(backbuf);
+            drop(swapchain);
+            drop(_dcomp_keepalive);
+            if let Some(h) = wait_h {
+                let _ = CloseHandle(h);
+            }
+            let (bgra_sc, bgra_wait) = create_swapchain_bgra(&device, hwnd, args.w as u32, args.h as u32)?;
+            let bgra_bb: ID3D11Texture2D = bgra_sc.GetBuffer(0).map_err(|e| e.to_string())?;
+            let mut bgra_ov = None;
+            vdev.CreateVideoProcessorOutputView(&bgra_bb, &vp_enum, &out_view_desc, Some(&mut bgra_ov))
+                .map_err(|e| format!("CreateVideoProcessorOutputView BGRA fallback: {e}"))?;
+            (bgra_sc, bgra_wait, None, bgra_bb, bgra_ov.ok_or("bgra out_view null")?)
+        } else {
+            return Err("CreateVideoProcessorOutputView failed".to_string());
+        };
+        let _ = backbuf;
 
         // Reusable CPU->GPU fallback NV12 texture if a frame lacks IMFDXGIBuffer.
         let mut fallback_tex: Option<ID3D11Texture2D> = None;
@@ -510,7 +535,72 @@ unsafe fn init_d3d11_and_dxgi() -> Result<(ID3D11Device, ID3D11DeviceContext, wi
     }
 }
 
-unsafe fn create_swapchain(
+struct DCompKeepAlive {
+    _dev: IDCompositionDevice,
+    _target: IDCompositionTarget,
+    _visual: IDCompositionVisual,
+}
+
+/// Probe DirectComposition + NV12 hardware overlay swapchain (2.7× smaller video surface than BGRA).
+/// Falls back transparently to standard BGRA Flip SwapChain if the driver declines NV12 composition.
+unsafe fn create_swapchain_prefer_nv12(
+    device: &ID3D11Device,
+    hwnd: HWND,
+    width: u32,
+    height: u32,
+) -> Result<(IDXGISwapChain1, Option<HANDLE>, Option<DCompKeepAlive>, bool), String> {
+    unsafe {
+        let dxgi_dev: IDXGIDevice = device.cast().map_err(|e| e.to_string())?;
+        let adapter = dxgi_dev.GetAdapter().map_err(|e| e.to_string())?;
+        let factory: IDXGIFactory2 = adapter.GetParent().map_err(|e| e.to_string())?;
+
+        // DirectComposition + NV12 probe (requires even dimensions).
+        if width % 2 == 0 && height % 2 == 0 {
+            let nv12_desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: width,
+                Height: height,
+                Format: DXGI_FORMAT_NV12,
+                Stereo: false.into(),
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_STRETCH,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
+            };
+            if let Ok(dcomp) = DCompositionCreateDevice::<_, IDCompositionDevice>(&dxgi_dev)
+                && let Ok(sc) = factory.CreateSwapChainForComposition(device, &nv12_desc, None)
+                && let Ok(target) = dcomp.CreateTargetForHwnd(hwnd, true)
+                && let Ok(visual) = dcomp.CreateVisual()
+                && visual.SetContent(&sc).is_ok()
+                && target.SetRoot(&visual).is_ok()
+                && dcomp.Commit().is_ok()
+            {
+                let wait_h = sc.cast::<IDXGISwapChain2>().ok().and_then(|sc2| {
+                    let _ = sc2.SetMaximumFrameLatency(1);
+                    let h = sc2.GetFrameLatencyWaitableObject();
+                    if h.is_invalid() { None } else { Some(h) }
+                });
+                return Ok((
+                    sc,
+                    wait_h,
+                    Some(DCompKeepAlive {
+                        _dev: dcomp,
+                        _target: target,
+                        _visual: visual,
+                    }),
+                    true,
+                ));
+            }
+        }
+
+        let (sc, wait_h) = create_swapchain_bgra(device, hwnd, width, height)?;
+        Ok((sc, wait_h, None, false))
+    }
+}
+
+unsafe fn create_swapchain_bgra(
     device: &ID3D11Device,
     hwnd: HWND,
     width: u32,
