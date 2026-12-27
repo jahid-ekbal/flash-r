@@ -40,25 +40,14 @@
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    CLI["flash-r.exe (CLI · TUI · Providers · Transcoder · Updater)"]
-    Autostart["Windows Login (HKCU\\...\\Run -> FlashR)"]
-    Engine["flash-r-engine.exe (Minimal Background Daemon)"]
-    Static["IDesktopWallpaper / SPI_SETDESKWALLPAPER"]
-    Anim["Single-Frame Streaming GIF / WebP / APNG"]
-    Video["flash-r-video.exe (Ephemeral IMFSourceReader + NV12 VideoProcessorBlt)"]
-    Desktop["Progman / WorkerW (Win10 & Win11 24H2+)"]
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg">
+    <img src="assets/architecture-light.svg" alt="Flash-R architecture: flash-r CLI/TUI/autostart triggers the 0.3 MB engine daemon, smart-gate pause/sleep routes to static wallpaper, single-frame animated loop, or ephemeral NV12 D3D11 video helper, rendering to the Progman/WorkerW desktop pane" width="824">
+  </picture>
+</p>
 
-    CLI -->|"Named Pipe \\\\.\\pipe\\FlashR_IPC"| Engine
-    Autostart --> Engine
-    Engine --> Static
-    Engine --> Anim
-    Engine --> Video
-    Static --> Desktop
-    Anim --> Desktop
-    Video --> Desktop
-```
+> `flash-r` (`CLI` · `TUI` · `HKCU\...\Run` autostart) communicates over Named Pipe `\\.\pipe\FlashR_IPC` with `flash-r-engine.exe` (**0.23–0.60 MB**). `smart-gate` checks occlusion, battery, and lock/RDP state before routing to `IDesktopWallpaper` (static), single-frame streaming (`GIF`/`WebP`/`APNG`), or the ephemeral `flash-r-video.exe` (`NV12` `ID3D11VideoProcessorBlt`) helper—terminating the helper after 2 seconds of pause/sleep.
 
 ---
 
@@ -238,17 +227,30 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\bench.ps1 -Seconds 6 -Labe
 ## Repository Stats & Activity
 
 <p align="center">
-  <img src="https://github-readme-stats.vercel.app/api?username=jahid-ekbal&show_icons=true&theme=tokyonight&hide_border=true" alt="GitHub Stats" height="165">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://github-profile-summary-cards.vercel.app/api/cards/stats?username=jahid-ekbal&theme=github_dark">
+    <img src="https://github-profile-summary-cards.vercel.app/api/cards/stats?username=jahid-ekbal&theme=github" alt="GitHub Stats" height="175">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://github-readme-streak-stats.herokuapp.com/?user=jahid-ekbal&theme=github-dark-blue&hide_border=true">
+    <img src="https://github-readme-streak-stats.herokuapp.com/?user=jahid-ekbal&theme=default&hide_border=true" alt="GitHub Streak Stats" height="175">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://github-profile-summary-cards.vercel.app/api/cards/profile-details?username=jahid-ekbal&theme=github_dark">
+    <img src="https://github-profile-summary-cards.vercel.app/api/cards/profile-details?username=jahid-ekbal&theme=github" alt="Contribution Activity Graph" width="700">
+  </picture>
 </p>
 
 <p align="center">
   <a href="https://star-history.com/#jahid-ekbal/flash-r&Date">
-    <img src="https://api.star-history.com/svg?repos=jahid-ekbal/flash-r&type=Date" alt="Star History Chart" width="680">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=jahid-ekbal/flash-r&type=Date&theme=dark">
+      <img src="https://api.star-history.com/svg?repos=jahid-ekbal/flash-r&type=Date" alt="Star History Chart" width="680">
+    </picture>
   </a>
-</p>
-
-<p align="center">
-  <img src="https://github-readme-activity-graph.vercel.app/graph?username=jahid-ekbal&theme=tokyo-night&hide_border=true" alt="Contribution Activity Graph" width="680">
 </p>
 
 ---
