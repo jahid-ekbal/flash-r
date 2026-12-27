@@ -175,8 +175,10 @@ flash-r completions powershell > flash-r.ps1
 
 ### Release Packages
 
-- **`Flash-R-Installer.exe`** — interactive terminal installer & clean self-deleting uninstaller (`--uninstall` / `-u`)
-- **`flash-r-portable.zip`** — standalone portable archive containing `flash-r.exe`, `flash-r-engine.exe`, `flash-r-video.exe`, and `portable.flag`
+- **`Flash-R-Installer.exe`** — **100% standalone offline installer** (all 3 static-CRT binaries embedded inside, zero internet or Visual C++ Redistributable required) & clean self-deleting uninstaller (`--uninstall` / `-u`)
+- **`flash-r-portable.zip`** — standalone portable archive containing static-CRT `flash-r.exe`, `flash-r-engine.exe`, `flash-r-video.exe`, and `portable.flag`
+
+> **Zero External Dependencies:** Release binaries are compiled with `+crt-static` (no `VCRUNTIME140.dll`, `MSVCP140.dll`, or `api-ms-win-crt-*.dll` needed). The installer creates shortcuts natively via COM `IShellLinkW` and stops running instances via Win32 ToolHelp32—no PowerShell or `taskkill` required.
 
 ### Prerequisites (Build from Source)
 
