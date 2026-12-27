@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "wallpapers": [
+    {
+      "id": "mdn-flower-cc0",
+      "title": "Blooming Flower (CC0 Sample)",
+      "author": "MDN CC0",
+      "kind": "video",
+      "preview": "",
+      "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+      "tags": ["nature", "cc0", "sample"],
+      "resolution": "960x540",
+      "size_mb": 1.08
+    }
+  ]
+}

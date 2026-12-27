@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/flash-r-common",
+    "crates/flash-r-engine",
+    "crates/flash-r-cli",
+    "crates/flash-r-installer",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+authors = ["Flash-R Contributors"]
+
+[workspace.dependencies]
+flash-r-common = { path = "crates/flash-r-common" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+gif = "0.13"
+png = "0.17"
+image-webp = "0.2"
+winresource = "0.1"
+windows = { version = "0.61" }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.release.package.flash-r-engine]
+opt-level = "z"

@@ -1,0 +1,14 @@
+/target/
+/dist/
+**/*.pdb
+**/*.old
+**/*.tmp
+**/*.part
+**/logs/
+**/cache/
+**/wallpapers/
+portable.flag
+config.json
+library.json
+.DS_Store
+Thumbs.db
