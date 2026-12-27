@@ -24,7 +24,7 @@
 
 ## Highlights
 
-- **Three-Binary Ultra-Light Architecture**: `flash-r-engine.exe` (**0.27–0.41 MB** TaskMgr Private WS) contains zero D3D11, zero Media Foundation, zero networking, and zero TUI code. Only when a video is visibly unoccluded does it spawn the ephemeral **`flash-r-video.exe`** (**266 KB**) helper—terminating it cleanly after 2 seconds of pause/occlusion so 100% of GPU driver DLLs return to **0 bytes**.
+- **Three-Binary Ultra-Light Architecture**: `flash-r-engine.exe` (**0.23–0.60 MB** TaskMgr Private WS) contains zero D3D11, zero Media Foundation, zero networking, and zero TUI code. Only when a video is visibly unoccluded does it spawn the ephemeral **`flash-r-video.exe`** helper—terminating it cleanly after 2 seconds of pause/occlusion so GPU driver DLLs return to **0 bytes**.
 - **Static Images, Animated Images & Hardware Video**:
   - Static images (`PNG`, `JPG`, `WebP`, `BMP`) handed off natively via `IDesktopWallpaper` / `SPI_SETDESKWALLPAPER` (~0 MB extra RAM, 0% CPU, 0% GPU).
   - Animated images (`GIF`, `APNG`, Animated `WebP`) decoded **one frame at a time** (never caching full frame stacks in RAM).
@@ -62,21 +62,65 @@ flowchart TD
 
 ---
 
+## Quality & RAM Profiles (`flash-r profiles` / `flash-r profile <name>`)
+
+Every profile displays its expected Task Manager **Active RAM** and **Idle RAM** right beside the name in both the CLI and interactive TUI (**Settings → Quality & RAM Profile**). Switching profiles encodes atomically to `<stem>.opt.tmp.mp4`, replaces a single `<stem>.opt.mp4` verified by `<stem>.opt.meta.json`, and **never deletes your original source file**.
+
+| Profile | Resolution / FPS | Mode / Bitrate | Measured Active RAM *(TaskMgr)* | Idle / Paused |
+| :--- | :--- | :--- | :--- | :--- |
+| **`static`** | Native PNG poster | `IDesktopWallpaper` (no video helper) | **`0.23 MB`** *(0% GPU)* | **`0.20–0.45 MB`** |
+| **`360p25`** | `640×360` @ `25 FPS` | `0.8 Mbps` H.264 Main | **`6.46–7.23 MB`** | **`0.20–0.45 MB`** |
+| **`480p25`** | `854×480` @ `25 FPS` | `1.5 Mbps` H.264 Main | **`5.94 MB`** | **`0.20–0.45 MB`** |
+| **`720p30`** | `1280×720` @ `30 FPS` | `3.5 Mbps` H.264 Main | **`7.12–7.16 MB`** | **`0.20–0.45 MB`** |
+| **`1080p30`** *(Default)* | `1920×1080` @ `30 FPS` | `10 Mbps` High *(orig if ≤12 Mbps)* | **`7.17–8.29 MB`** | **`0.20–0.45 MB`** |
+| **`1080p60`** | `1920×1080` @ `60 FPS` | `14 Mbps` High *(orig if ≤16 Mbps)* | **`7.05–7.79 MB`** | **`0.20–0.45 MB`** |
+| **`2k30`** | `2560×1440` @ `30 FPS` | `16 Mbps` High *(orig if ≤18 Mbps)* | **`7.15–7.73 MB`** | **`0.20–0.45 MB`** |
+| **`4k30`** | `3840×2160` @ `30 FPS` | `26 Mbps` High *(orig if ≤28 Mbps)* | **`8.32–8.54 MB`** *(~305 MB Commit)* | **`0.20–0.45 MB`** |
+| **`original`** | Untouched source | Zero re-encoding | **`7.03 MB`** *(1080p)* / **`24.19 MB`** *(4K)* | **`0.20–0.45 MB`** |
+
+---
+
 ## Benchmarks
 
-Benchmarks are measured reproducibly with [`scripts/bench.ps1`](scripts/bench.ps1) separating **Private Bytes** (Rust heap/private allocations) from **Total Working Set** (which also includes OS and GPU driver DLLs mapped by Windows Media Foundation).
+Benchmarks are measured reproducibly with [`scripts/bench.ps1`](scripts/bench.ps1) reporting **Task Manager Private Working Set** (`WorkingSetPrivate`, plus Total WS and Commit for full transparency).
 
-Measured on **Windows 11 Build 26300 (26H2)** · 20 logical cores · 15 GB RAM · Intel(R) UHD Graphics 770 (integrated) using [`scripts/bench.ps1`](scripts/bench.ps1) (reporting **Task Manager Private Working Set**):
+### Test Machine Specs
 
-| Mode | TaskMgr Private WS | Total WS | Commit | Disk | CPU | GPU (Decode / Proc / 3D) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Paused / Maximized / Fullscreen (`flash-r-engine`)** | **0.20 MB** | **0.78 MB** | **1.73 MB** | **0 MB/s** | **0%** | **0% / 0% / 0%** (`flash-r-video` exited!) |
-| **Active `1080p30` `White Dragon` (`3.56 MB` opt.)** | **0.40 + 6.42 MB** *(**6.82 MB total!**)* | **2.17 + 11.61 MB** | 1.83 + 126.3 MB | **0.28 MB/s** | **0.11%** | **1.66% / 1.83% / 0%** |
-| **Before Trim/TUI Auto-Opt: Raw `White Dragon` (`24.77 MB`)** | 0.6 + 73.0 MB *(77.5 MB w/ TUI)* | — | — | 1.4 MB/s | 0.2% | — |
-| **Before Split: Raw 4K `Dark Night Flowers` (`64.8 MB`)** | **305.0 MB** *(peak)* | — | — | **6.1 MB/s** | 0.3% | **19.2% / 10.8% / 0%** (steady) |
-| **Animated GIF (streaming)** | **~2.0 MB** | 12.47 MB | — | 0 MB/s | **0.02%** | **0% / 0% / 0%** |
+| Component | Spec |
+| :--- | :--- |
+| **OS** | Windows 11 Build `26300` (`26H2`, `UBR 10253`) *(registry `ProductName`: `Windows 10 Pro`)* |
+| **CPU** | 20 logical cores |
+| **RAM** | 15 GB |
+| **GPU** | Intel(R) UHD Graphics 770 (integrated, `128 MB` dedicated / shared system RAM) |
+| **Hardware Codecs** | `H.264: true` · `HEVC: true` · `VP9: true` · `AV1: true` |
+| **Display** | `1920×1080` @ `96 DPI` |
 
-> *Architecture Win:* Splitting video into the ephemeral `flash-r-video.exe` helper (direct `IMFSourceReader` + NV12 `ID3D11VideoProcessorBlt`, **no `MFMediaEngine.dll`**), auto-optimizing across **both CLI and TUI** (`24.77 MB → 3.56 MB` / `64.8 MB → 5.08 MB`), and threshold-based cold-page trimming dropped active full-`1080p30` Task Manager RAM from **`305.0 MB → 6.82 MB` (44.7× lower!)** and paused/app-open RAM to **`0.20 MB`**.
+### All 9 Profiles — `White Dragon` (`24.77 MB` 1080p source) & Idle
+
+| Profile / State | Active File | Switch Time | TaskMgr Private WS *(Eng + Vid)* | Total WS | Commit *(Eng + Vid)* | Disk | CPU | GPU *(Dec / Proc / 3D)* |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`static`** *(PNG poster)* | `1.56 MB` | `1.00 s` | **`0.23 MB`** *(helper off)* | `0.73 MB` | `2.12 MB` | **`0 MB/s`** | **`0%`** | **`0% / 0% / 0%`** |
+| **Paused / Deep Sleep** *(after 2s)* | — | — | **`0.20–0.45 MB`** *(helper off)* | `0.72–0.99 MB` | `~2.1 MB` | **`0 MB/s`** | **`0%`** | **`0% / 0% / 0%`** |
+| **`360p25`** | `2.06 MB` | `2.68 s` | **`6.46 MB`** *(`0.40 + 6.06`)* | `12.66 MB` | `2.14 + 109.15 MB` | `0.31 MB/s` | `0.15%` | `0.90% / 1.55% / 0%` |
+| **`480p25`** | `3.85 MB` | `2.75 s` *(0.50 s cached)* | **`5.94 MB`** *(`0.30 + 5.64`)* | `12.22 MB` | `1.89 + 107.74 MB` | `0.32 MB/s` | `0.08%` | `1.06% / 0% / 0%` |
+| **`720p30`** | `8.91 MB` | `2.99 s` | **`7.16 MB`** *(`0.40 + 6.76`)* | `13.82 MB` | `1.80 + 126.53 MB` | `0.62 MB/s` | `0.21%` | `1.69% / 1.85% / 0%` |
+| **`1080p30`** *(Default, untouched)* | `24.77 MB` | `0.58 s` | **`7.17 MB`** *(`0.41 + 6.76`)* | `13.62 MB` | `2.04 + 164.06 MB` | **`0 MB/s`** | `0.18%` | `6.51% / 2.88% / 0%` |
+| **`1080p60`** *(passthrough)* | `24.77 MB` | `0.57 s` | **`7.05 MB`** *(`0.41 + 6.64`)* | `12.88 MB` | `2.04 + 164.40 MB` | **`0 MB/s`** | `0.22%` | `6.37% / 4.54% / 0%` |
+| **`2k30`** *(passthrough)* | `24.77 MB` | `0.57 s` | **`7.15 MB`** *(`0.60 + 6.55`)* | `13.51 MB` | `2.01 + 163.96 MB` | **`0 MB/s`** | `0.15%` | `6.43% / 2.98% / 0%` |
+| **`original`** *(untouched)* | `24.77 MB` | `0.39 s` | **`7.03 MB`** *(`0.41 + 6.62`)* | `12.93 MB` | `1.98 + 164.45 MB` | **`0 MB/s`** | `0.20%` | `6.59% / 2.79% / 0%` |
+
+### Native 4K Source Scaling — `Dark Night Flowers` (`64.80 MB` 3840×2160 source)
+
+| Profile | Active File | Switch Time | TaskMgr Private WS *(Eng + Vid)* | Total WS | Commit *(Eng + Vid)* | Disk | CPU | GPU *(Dec / Proc / 3D)* |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`1080p30`** | `16.96 MB` | `0.55 s` *(cached)* | **`8.29 MB`** *(`0.34 + 7.95`)* | `15.30 MB` | `1.84 + 157.94 MB` | `1.24 MB/s` | `0.15%` | `2.83% / 2.48% / 0%` |
+| **`1080p60`** | `23.71 MB` | `8.98 s` | **`7.79 MB`** *(`0.34 + 7.45`)* | `14.19 MB` | `1.84 + 161.08 MB` | `1.73 MB/s` | `0.37%` | `5.16% / 4.85% / 0%` |
+| **`2k30`** | `27.09 MB` | `8.18 s` | **`7.73 MB`** *(`0.36 + 7.37`)* | `14.23 MB` | `1.83 + 191.79 MB` | `2.02 MB/s` | `0.13%` | `4.42% / 3.62% / 0%` |
+| **`4k30`** | `44.04 MB` | `7.21 s` | **`8.32 MB`** *(`0.34 + 7.98`)* | `15.05 MB` | `1.80 + 304.85 MB` | `3.45 MB/s` | `0.12%` | `9.06% / 7.65% / 0%` |
+| **`original`** *(raw 4K)* | `64.80 MB` | `0.60 s` | **`24.19 MB`** *(`0.34 + 23.85`)* | `30.44 MB` | `1.80 + 344.67 MB` | `14.85 MB/s` | `0.29%` | `21.35% / 9.34% / 0%` |
+| **Before Optimization** *(legacy `MFMediaEngine`)* | `64.80 MB` | — | **`305.0 MB`** *(peak)* | — | — | `6.1 MB/s` | `0.30%` | `19.2% / 10.8% / 0%` |
+
+> **Note on `Private WS` vs `Commit`:** Task Manager's *Memory* column displays `WorkingSetPrivate` (`6–8.5 MB` active on 360p–4K transcoded video; `0.2–0.45 MB` paused/static). Virtual `Commit` (`108–345 MB`) reflects Windows Media Foundation and Intel GPU driver surfaces reserved during active playback; all of it is returned to **0 bytes** when `flash-r-video.exe` exits during deep sleep.
 
 ---
 
@@ -104,6 +148,10 @@ flash-r
 ### CLI Examples
 
 ```powershell
+flash-r profiles
+flash-r profile 1080p30
+flash-r profile 2k30
+flash-r profile static
 flash-r set "C:\wallpapers\scene.mp4" --mode span --scaling cover
 flash-r set "C:\wallpapers\bg.png" --monitor "\\.\DISPLAY1"
 flash-r pause
@@ -139,13 +187,50 @@ flash-r completions powershell > flash-r.ps1
 ### Release Packages
 
 - **`Flash-R-Installer.exe`** — interactive terminal installer & clean self-deleting uninstaller (`--uninstall` / `-u`)
-- **`flash-r-portable.zip`** — standalone portable archive containing `flash-r.exe`, `flash-r-engine.exe`, and `portable.flag`
+- **`flash-r-portable.zip`** — standalone portable archive containing `flash-r.exe`, `flash-r-engine.exe`, `flash-r-video.exe`, and `portable.flag`
 
-### Build & Package
+### Prerequisites (Build from Source)
+
+- Windows 10 or Windows 11 (x64)
+- [Rust toolchain](https://rustup.rs/) (`rustc` / `cargo`, MSVC target)
+- Visual Studio C++ Build Tools (x64) + Windows 10/11 SDK (`rc.exe`)
+- PowerShell 7 (`pwsh`) for the release packaging & benchmark scripts
+
+### Clone, Test, Build & Package
 
 ```powershell
+# 1. Clone the repository
+git clone https://github.com/jahid-ekbal/flash-r.git
+cd flash-r
+
+# 2. Run all unit tests
 cargo test --workspace
+
+# 3. Build optimized release binaries
+cargo build --workspace --release
+
+# 4. Build hardened release packages into dist\
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\package_release.ps1
+```
+
+### Install or Run Portable
+
+```powershell
+# Silent install with Windows login autostart enabled
+.\dist\Flash-R-Installer.exe --yes --autostart
+
+# Clean uninstall (add --wipe-data to remove config, cache & wallpapers)
+& "$env:LOCALAPPDATA\Programs\Flash-R\uninstall.exe" --uninstall --yes --wipe-data
+
+# Portable mode (extract zip anywhere and run)
+Expand-Archive .\dist\flash-r-portable.zip -DestinationPath .\Flash-R-Portable
+.\Flash-R-Portable\flash-r.exe
+```
+
+### Reproduce Benchmarks
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\bench.ps1 -Seconds 6 -Label "1080p30"
 ```
 
 ---

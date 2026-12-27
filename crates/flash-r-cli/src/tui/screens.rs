@@ -4,7 +4,10 @@ use crate::net::updater::{UpdateInfo, apply_update, check_for_update};
 use crate::providers::{
     MOEWALLS_CATEGORIES, ProviderKind, list_from_provider, resolve_provider_item,
 };
-use crate::transcode::{auto_optimize_if_needed, optimize_video};
+use crate::transcode::{
+    find_original_source, optimize_video, resolve_media_for_profile,
+    resolve_media_for_profile_checked,
+};
 use crate::tui::dialogs::{
     confirm, draw_progress, open_media_dialog, prompt_text, save_media_dialog, show_message,
 };
@@ -13,7 +16,7 @@ use crate::tui::preview::preview_entry;
 use crate::tui::terminal::TerminalGuard;
 use crate::tui::theme::Theme;
 use flash_r_common::autostart;
-use flash_r_common::config::{Config, LayoutMode};
+use flash_r_common::config::{Config, LayoutMode, QualityProfile};
 use flash_r_common::hardware::{auto_tune, detect_hardware};
 use flash_r_common::ipc::{
     IpcRequest, is_engine_running, reload_or_start, send_request, stop_engine,
@@ -104,10 +107,11 @@ impl App {
             ]);
 
             let subs = vec![format!(
-                "Mode: {}  ·  Scaling: {}  ·  FPS: {}  ·  Pause: {}",
+                "Profile: {} [{}]  ·  Mode: {}  ·  Scaling: {}  ·  Pause: {}",
+                self.cfg.profile.id(),
+                self.cfg.profile.ram_range_label(),
                 self.cfg.mode.as_str(),
                 self.cfg.scaling.as_str(),
-                self.cfg.target_fps,
                 self.cfg.auto_pause_mode.label()
             )];
 
@@ -512,21 +516,77 @@ impl App {
     }
 
     fn maybe_auto_optimize(&self, term: &TerminalGuard, w: &WallpaperEntry) -> String {
-        if self.cfg.auto_optimize && w.kind == MediaKind::Video && !w.local_path.is_empty() {
-            let target_h = if self.cfg.low_end_mode { 720 } else { 1080 };
-            if let Some(opt_path) = auto_optimize_if_needed(
+        if !w.local_path.is_empty() && w.kind == MediaKind::Video {
+            return resolve_media_for_profile(
                 Path::new(&w.local_path),
-                target_h,
-                self.cfg.target_fps,
+                self.cfg.profile,
                 self.cfg.mute_by_default,
                 |pct| {
-                    draw_progress(term, self.theme, "Auto-Optimizing for Low RAM/GPU", &w.title, pct);
+                    draw_progress(
+                        term,
+                        self.theme,
+                        &format!("Preparing {} Profile", self.cfg.profile.id()),
+                        &w.title,
+                        pct,
+                    );
                 },
-            ) {
-                return opt_path.to_string_lossy().to_string();
-            }
+            )
+            .to_string_lossy()
+            .to_string();
         }
         w.local_path.clone()
+    }
+
+    fn screen_profiles(&mut self, term: &TerminalGuard) {
+        let items: Vec<MenuItem> = QualityProfile::ALL
+            .iter()
+            .map(|p| {
+                let mark = if *p == self.cfg.profile { "✓ " } else { "" };
+                MenuItem::new(
+                    format!("{mark}{}", p.label()),
+                    format!("[{}]  {}", p.ram_range_label(), p.description()),
+                )
+            })
+            .chain(std::iter::once(MenuItem::new("Back", "")))
+            .collect();
+        let initial = QualityProfile::ALL.iter().position(|p| *p == self.cfg.profile).unwrap_or(4);
+        if let MenuOutcome::Selected(idx) = run_menu(
+            term,
+            self.theme,
+            "Quality & RAM Profiles",
+            &["Select resolution/FPS balance. Original source files are never deleted.".to_string()],
+            &items,
+            "↑↓/WS move   ⏎/Space apply profile   Esc/Q back",
+            "",
+            initial,
+        ) && idx < QualityProfile::ALL.len()
+        {
+            let prof = QualityProfile::ALL[idx];
+            self.cfg.profile = prof;
+            if prof != QualityProfile::Static && prof != QualityProfile::Original {
+                self.cfg.target_fps = prof.target_fps();
+            }
+            self.cfg.auto_optimize = prof != QualityProfile::Original;
+            if !self.cfg.current_media_path.is_empty() {
+                let orig = find_original_source(Path::new(&self.cfg.current_media_path));
+                if orig.exists()
+                    && matches!(flash_r_common::media_types::classify_media_file(&orig), Some(MediaKind::Video))
+                {
+                    match resolve_media_for_profile_checked(&orig, prof, self.cfg.mute_by_default, |pct| {
+                        draw_progress(term, self.theme, &format!("Switching to {}", prof.id()), &orig.to_string_lossy(), pct);
+                    }) {
+                        Ok(updated) => {
+                            self.cfg.current_media_path = updated.to_string_lossy().to_string();
+                        }
+                        Err(e) => {
+                            show_message(term, self.theme, "Profile Switch Failed", &[e]);
+                        }
+                    }
+                }
+            }
+            let _ = self.cfg.save(&self.paths);
+            let _ = reload_or_start(&self.paths);
+        }
     }
 
     fn ensure_downloaded(&self, term: &TerminalGuard, w: &mut WallpaperEntry) -> bool {
@@ -627,6 +687,7 @@ impl App {
         loop {
             let auto_on = autostart::is_enabled();
             let items = vec![
+                MenuItem::new("Quality & RAM Profile", format!("{} [{}]", self.cfg.profile.id(), self.cfg.profile.ram_range_label())),
                 MenuItem::new("Performance & Auto-Pause", self.cfg.auto_pause_mode.label()),
                 MenuItem::new("Scaling Mode", self.cfg.scaling.as_str()),
                 MenuItem::new("Target FPS", format!("{} FPS", self.cfg.target_fps)),
@@ -640,43 +701,44 @@ impl App {
             ];
 
             match run_menu(term, self.theme, "Settings", &[], &items, "⏎/Space toggle/edit   Esc/Q back", "", 0) {
-                MenuOutcome::Selected(0) => {
+                MenuOutcome::Selected(0) => self.screen_profiles(term),
+                MenuOutcome::Selected(1) => {
                     let next = self.cfg.auto_pause_mode.next();
                     self.cfg.set_auto_pause_mode(next);
                     let _ = self.cfg.save(&self.paths);
                     let _ = send_request(&IpcRequest::SetAutoPause { mode: next });
                 }
-                MenuOutcome::Selected(1) => {
+                MenuOutcome::Selected(2) => {
                     self.cfg.scaling = self.cfg.scaling.next();
                     let _ = self.cfg.save(&self.paths);
                     let _ = reload_or_start(&self.paths);
                 }
-                MenuOutcome::Selected(2) => {
+                MenuOutcome::Selected(3) => {
                     self.cfg.target_fps = if self.cfg.target_fps == 60 { 30 } else { 60 };
                     let _ = self.cfg.save(&self.paths);
                     let _ = reload_or_start(&self.paths);
                 }
-                MenuOutcome::Selected(3) => {
+                MenuOutcome::Selected(4) => {
                     let _ = autostart::set_enabled(!auto_on, &self.paths);
                 }
-                MenuOutcome::Selected(4) => {
+                MenuOutcome::Selected(5) => {
                     self.cfg.mute_by_default = !self.cfg.mute_by_default;
                     let _ = self.cfg.save(&self.paths);
                     let _ = send_request(&IpcRequest::SetMute { muted: self.cfg.mute_by_default });
                 }
-                MenuOutcome::Selected(5) => {
+                MenuOutcome::Selected(6) => {
                     if let Some(k) = prompt_text(term, self.theme, "Pexels API Key", "Paste your Pexels API key:", &self.cfg.pexels_api_key) {
                         self.cfg.pexels_api_key = k.trim().to_string();
                         let _ = self.cfg.save(&self.paths);
                     }
                 }
-                MenuOutcome::Selected(6) => {
+                MenuOutcome::Selected(7) => {
                     if let Some(u) = prompt_text(term, self.theme, "Custom JSON Catalog URL", "Leave blank to use sample catalog:", &self.cfg.catalog_url) {
                         self.cfg.catalog_url = u.trim().to_string();
                         let _ = self.cfg.save(&self.paths);
                     }
                 }
-                MenuOutcome::Selected(7) => match check_for_update(&self.cfg.update_repo) {
+                MenuOutcome::Selected(8) => match check_for_update(&self.cfg.update_repo) {
                     Ok(info) if info.update_available => {
                         self.pending_update = Some(info);
                         self.show_update_dialog(term);
@@ -684,7 +746,7 @@ impl App {
                     Ok(info) => show_message(term, self.theme, "Up to Date", &[format!("Flash-R v{} is the latest version.", info.current_version)]),
                     Err(e) => show_message(term, self.theme, "Update Check Failed", &[e]),
                 },
-                MenuOutcome::Selected(8) => {
+                MenuOutcome::Selected(9) => {
                     let _ = std::process::Command::new("explorer.exe").arg(&self.paths.logs_dir).spawn();
                 }
                 _ => break,
