@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="824" height="252" viewBox="0 0 824 252" role="img" aria-labelledby="title">
+<title id="title">Flash-R architecture: flash-r CLI/TUI/autostart triggers the 0.3 MB engine daemon, smart-gate pause/sleep routes to static wallpaper, single-frame animated loop, or ephemeral NV12 D3D11 video helper, rendering to the Progman/WorkerW desktop pane</title>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}
+.h{font-size:12px;font-weight:600;fill:#f0f6fc}
+.n{font-size:12px;font-weight:600;fill:#f0f6fc}
+.m{font-size:11px;fill:#9198a1}
+.off{opacity:0}
+.spin{transform-box:fill-box;transform-origin:center;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.flow{fill:none;stroke:#ffb300;stroke-width:2;stroke-linecap:round;stroke-dasharray:26 120;stroke-dashoffset:26;opacity:0}
+@keyframes hdr_run{0%,74%{opacity:1}76%,92%{opacity:0}94%,100%{opacity:1}}
+@keyframes hdr_ok{0%,74%{opacity:0}76%,92%{opacity:1}94%,100%{opacity:0}}
+@keyframes n1_p{0%,3%{opacity:1}4%,92%{opacity:0}94%,100%{opacity:1}}
+@keyframes n1_r{0%,3%{opacity:0}4%,13%{opacity:1}15%,100%{opacity:0}}
+@keyframes n1_d{0%,13%{opacity:0}15%,92%{opacity:1}94%,100%{opacity:0}}
+@keyframes f12{0%,13%{opacity:0;stroke-dashoffset:26}15%{opacity:1;stroke-dashoffset:26}22%{opacity:1;stroke-dashoffset:-100}23%,100%{opacity:0;stroke-dashoffset:-100}}
+@keyframes n2_p{0%,19%{opacity:1}21%,92%{opacity:0}94%,100%{opacity:1}}
+@keyframes n2_r{0%,19%{opacity:0}21%,30%{opacity:1}32%,100%{opacity:0}}
+@keyframes n2_d{0%,30%{opacity:0}32%,92%{opacity:1}94%,100%{opacity:0}}
+@keyframes f23{0%,30%{opacity:0;stroke-dashoffset:26}32%{opacity:1;stroke-dashoffset:26}39%{opacity:1;stroke-dashoffset:-100}40%,100%{opacity:0;stroke-dashoffset:-100}}
+@keyframes n3_p{0%,36%{opacity:1}38%,92%{opacity:0}94%,100%{opacity:1}}
+@keyframes n3_r{0%,36%{opacity:0}38%,47%{opacity:1}49%,100%{opacity:0}}
+@keyframes n3_d{0%,47%{opacity:0}49%,92%{opacity:1}94%,100%{opacity:0}}
+@keyframes f34{0%,47%{opacity:0;stroke-dashoffset:26}49%{opacity:1;stroke-dashoffset:26}56%{opacity:1;stroke-dashoffset:-100}57%,100%{opacity:0;stroke-dashoffset:-100}}
+@keyframes n4a_p{0%,53%{opacity:1}55%,92%{opacity:0}94%,100%{opacity:1}}
+@keyframes n4a_r{0%,53%{opacity:0}55%,60%{opacity:1}62%,100%{opacity:0}}
+@keyframes n4a_d{0%,60%{opacity:0}62%,92%{opacity:1}94%,100%{opacity:0}}
+@keyframes n4b_p{0%,53%{opacity:1}55%,92%{opacity:0}94%,100%{opacity:1}}
+@keyframes n4b_r{0%,53%{opacity:0}55%,63%{opacity:1}65%,100%{opacity:0}}
+@keyframes n4b_d{0%,63%{opacity:0}65%,92%{opacity:1}94%,100%{opacity:0}}
+@keyframes n4c_p{0%,53%{opacity:1}55%,92%{opacity:0}94%,100%{opacity:1}}
+@keyframes n4c_r{0%,53%{opacity:0}55%,66%{opacity:1}68%,100%{opacity:0}}
+@keyframes n4c_d{0%,66%{opacity:0}68%,92%{opacity:1}94%,100%{opacity:0}}
+@keyframes f45{0%,61%{opacity:0;stroke-dashoffset:26}63%{opacity:1;stroke-dashoffset:26}71%{opacity:1;stroke-dashoffset:-100}72%,100%{opacity:0;stroke-dashoffset:-100}}
+@keyframes n5_p{0%,67%{opacity:1}69%,92%{opacity:0}94%,100%{opacity:1}}
+@keyframes n5_r{0%,67%{opacity:0}69%,74%{opacity:1}76%,100%{opacity:0}}
+@keyframes n5_d{0%,74%{opacity:0}76%,92%{opacity:1}94%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){g,circle,path.flow{animation:none!important}}
+</style>
+<clipPath id="panel"><rect x=".5" y=".5" width="823" height="251" rx="6"/></clipPath>
+<g clip-path="url(#panel)">
+  <rect width="824" height="252" fill="#0d1117"/>
+  <rect y="40" width="824" height="212" fill="#010409"/>
+</g>
+<path d="M0 40.5H824" stroke="#3d444d"/>
+<rect x=".5" y=".5" width="823" height="251" rx="6" fill="none" stroke="#3d444d"/>
+
+<!-- Header -->
+<text x="16" y="25"><tspan class="h">flash-r-engine.yml</tspan><tspan class="m" dx="8">on: wallpaper active</tspan></text>
+<g class="off" style="animation:hdr_run 6.4s linear infinite">
+  <circle class="spin" cx="798" cy="20" r="6" fill="none" stroke="#ffb300" stroke-width="2" stroke-dasharray="26 12" stroke-linecap="round"/>
+  <text x="784" y="24.5" text-anchor="end" class="h">In progress</text>
+</g>
+<g style="animation:hdr_ok 6.4s linear infinite">
+  <circle cx="798" cy="20" r="7" fill="#3fb950"/>
+  <path d="M794.8 20.1l2.1 2.1 4.3-4.3" fill="none" stroke="#0d1117" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="784" y="24.5" text-anchor="end" class="h">Active · 0.3 MB</text>
+</g>
+
+<!-- Base connectors -->
+<g fill="none" stroke="#656c76" stroke-width="1.5">
+  <path d="M142 146C159 146 159 146 176 146"/>
+  <path d="M306 146C323 146 323 146 340 146"/>
+  <path d="M466 146C485 146 485 84 504 84"/>
+  <path d="M466 146C485 146 485 146 504 146"/>
+  <path d="M466 146C485 146 485 208 504 208"/>
+  <path d="M640 84C659 84 659 146 678 146"/>
+  <path d="M640 146C659 146 659 146 678 146"/>
+  <path d="M640 208C659 208 659 146 678 146"/>
+</g>
+
+<!-- Animated Electric Amber flow overlays -->
+<path class="flow" pathLength="100" d="M142 146C159 146 159 146 176 146" style="animation:f12 6.4s linear infinite"/>
+<path class="flow" pathLength="100" d="M306 146C323 146 323 146 340 146" style="animation:f23 6.4s linear infinite"/>
+<path class="flow" pathLength="100" d="M466 146C485 146 485 84 504 84" style="animation:f34 6.4s linear infinite"/>
+<path class="flow" pathLength="100" d="M466 146C485 146 485 146 504 146" style="animation:f34 6.4s linear infinite"/>
+<path class="flow" pathLength="100" d="M466 146C485 146 485 208 504 208" style="animation:f34 6.4s linear infinite"/>
+<path class="flow" pathLength="100" d="M640 84C659 84 659 146 678 146" style="animation:f45 6.4s linear infinite"/>
+<path class="flow" pathLength="100" d="M640 146C659 146 659 146 678 146" style="animation:f45 6.4s linear infinite"/>
+<path class="flow" pathLength="100" d="M640 208C659 208 659 146 678 146" style="animation:f45 6.4s linear infinite"/>
+
+<!-- Col 1: flash-r (stacked: CLI, TUI, Autostart) -->
+<rect x="24.5" y="133.5" width="110" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<rect x="20.5" y="128.5" width="118" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<rect x="16.5" y="123.5" width="125" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<g class="off" style="animation:n1_p 6.4s linear infinite"><circle cx="33" cy="146" r="6.25" fill="none" stroke="#9198a1" stroke-width="1.5"/></g>
+<g class="off" style="animation:n1_r 6.4s linear infinite"><circle class="spin" cx="33" cy="146" r="6" fill="none" stroke="#ffb300" stroke-width="2" stroke-dasharray="26 12" stroke-linecap="round"/></g>
+<g style="animation:n1_d 6.4s linear infinite"><circle cx="33" cy="146" r="7" fill="#3fb950"/><path d="M29.8 146.1l2.1 2.1 4.3-4.3" fill="none" stroke="#0d1117" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="48" y="143" class="n">flash-r</text>
+<text x="48" y="158" class="m">CLI · TUI · Run</text>
+
+<!-- Col 2: engine.exe -->
+<rect x="176.5" y="123.5" width="129" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<g class="off" style="animation:n2_p 6.4s linear infinite"><circle cx="193" cy="146" r="6.25" fill="none" stroke="#9198a1" stroke-width="1.5"/></g>
+<g class="off" style="animation:n2_r 6.4s linear infinite"><circle class="spin" cx="193" cy="146" r="6" fill="none" stroke="#ffb300" stroke-width="2" stroke-dasharray="26 12" stroke-linecap="round"/></g>
+<g style="animation:n2_d 6.4s linear infinite"><circle cx="193" cy="146" r="7" fill="#3fb950"/><path d="M189.8 146.1l2.1 2.1 4.3-4.3" fill="none" stroke="#0d1117" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="208" y="143" class="n">engine.exe</text>
+<text x="208" y="158" class="m">0.3 MB daemon</text>
+
+<!-- Col 3: smart-gate (stacked: occlusion, battery, lock) -->
+<rect x="348.5" y="133.5" width="110" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<rect x="344.5" y="128.5" width="118" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<rect x="340.5" y="123.5" width="125" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<g class="off" style="animation:n3_p 6.4s linear infinite"><circle cx="357" cy="146" r="6.25" fill="none" stroke="#9198a1" stroke-width="1.5"/></g>
+<g class="off" style="animation:n3_r 6.4s linear infinite"><circle class="spin" cx="357" cy="146" r="6" fill="none" stroke="#ffb300" stroke-width="2" stroke-dasharray="26 12" stroke-linecap="round"/></g>
+<g style="animation:n3_d 6.4s linear infinite"><circle cx="357" cy="146" r="7" fill="#3fb950"/><path d="M353.8 146.1l2.1 2.1 4.3-4.3" fill="none" stroke="#0d1117" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="372" y="143" class="n">smart-gate</text>
+<text x="372" y="158" class="m">pause · sleep</text>
+
+<!-- Col 4a: static -->
+<rect x="504.5" y="61.5" width="135" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<g class="off" style="animation:n4a_p 6.4s linear infinite"><circle cx="521" cy="84" r="6.25" fill="none" stroke="#9198a1" stroke-width="1.5"/></g>
+<g class="off" style="animation:n4a_r 6.4s linear infinite"><circle class="spin" cx="521" cy="84" r="6" fill="none" stroke="#ffb300" stroke-width="2" stroke-dasharray="26 12" stroke-linecap="round"/></g>
+<g style="animation:n4a_d 6.4s linear infinite"><circle cx="521" cy="84" r="7" fill="#3fb950"/><path d="M517.8 84.1l2.1 2.1 4.3-4.3" fill="none" stroke="#0d1117" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="536" y="81" class="n">static</text>
+<text x="536" y="96" class="m">OS wallpaper</text>
+
+<!-- Col 4b: animated -->
+<rect x="504.5" y="123.5" width="135" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<g class="off" style="animation:n4b_p 6.4s linear infinite"><circle cx="521" cy="146" r="6.25" fill="none" stroke="#9198a1" stroke-width="1.5"/></g>
+<g class="off" style="animation:n4b_r 6.4s linear infinite"><circle class="spin" cx="521" cy="146" r="6" fill="none" stroke="#ffb300" stroke-width="2" stroke-dasharray="26 12" stroke-linecap="round"/></g>
+<g style="animation:n4b_d 6.4s linear infinite"><circle cx="521" cy="146" r="7" fill="#3fb950"/><path d="M517.8 146.1l2.1 2.1 4.3-4.3" fill="none" stroke="#0d1117" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="536" y="143" class="n">animated</text>
+<text x="536" y="158" class="m">1-frame loop</text>
+
+<!-- Col 4c: video.exe -->
+<rect x="504.5" y="185.5" width="135" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<g class="off" style="animation:n4c_p 6.4s linear infinite"><circle cx="521" cy="208" r="6.25" fill="none" stroke="#9198a1" stroke-width="1.5"/></g>
+<g class="off" style="animation:n4c_r 6.4s linear infinite"><circle class="spin" cx="521" cy="208" r="6" fill="none" stroke="#ffb300" stroke-width="2" stroke-dasharray="26 12" stroke-linecap="round"/></g>
+<g style="animation:n4c_d 6.4s linear infinite"><circle cx="521" cy="208" r="7" fill="#3fb950"/><path d="M517.8 208.1l2.1 2.1 4.3-4.3" fill="none" stroke="#0d1117" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="536" y="205" class="n">video.exe</text>
+<text x="536" y="220" class="m">NV12 · D3D11</text>
+
+<!-- Col 5: desktop -->
+<rect x="678.5" y="123.5" width="129" height="45" rx="6" fill="#0d1117" stroke="#3d444d"/>
+<g class="off" style="animation:n5_p 6.4s linear infinite"><circle cx="695" cy="146" r="6.25" fill="none" stroke="#9198a1" stroke-width="1.5"/></g>
+<g class="off" style="animation:n5_r 6.4s linear infinite"><circle class="spin" cx="695" cy="146" r="6" fill="none" stroke="#ffb300" stroke-width="2" stroke-dasharray="26 12" stroke-linecap="round"/></g>
+<g style="animation:n5_d 6.4s linear infinite"><circle cx="695" cy="146" r="7" fill="#3fb950"/><path d="M691.8 146.1l2.1 2.1 4.3-4.3" fill="none" stroke="#0d1117" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="710" y="143" class="n">desktop</text>
+<text x="710" y="158" class="m">WorkerW pane</text>
+
+<!-- Connector ports -->
+<g fill="#0d1117" stroke="#656c76" stroke-width="1.5">
+  <circle cx="142" cy="146" r="3"/>
+  <circle cx="176" cy="146" r="3"/>
+  <circle cx="306" cy="146" r="3"/>
+  <circle cx="340" cy="146" r="3"/>
+  <circle cx="466" cy="146" r="3"/>
+  <circle cx="504" cy="84" r="3"/>
+  <circle cx="504" cy="146" r="3"/>
+  <circle cx="504" cy="208" r="3"/>
+  <circle cx="640" cy="84" r="3"/>
+  <circle cx="640" cy="146" r="3"/>
+  <circle cx="640" cy="208" r="3"/>
+  <circle cx="678" cy="146" r="3"/>
+</g>
+</svg>
