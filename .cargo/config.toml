@@ -2,6 +2,7 @@
 # Path remapping is applied dynamically in scripts/package_release.ps1 so no machine-specific paths live in git.
 [target.x86_64-pc-windows-msvc]
 rustflags = [
+    "-C", "target-feature=+crt-static",
     "-C", "link-arg=/DYNAMICBASE",
     "-C", "link-arg=/NXCOMPAT",
     "-C", "link-arg=/HIGHENTROPYVA",
