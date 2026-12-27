@@ -265,7 +265,6 @@ dependencies = [
  "png",
  "serde_json",
  "windows",
- "windows-core",
  "winresource",
 ]
 
@@ -279,6 +278,16 @@ dependencies = [
  "windows",
  "winresource",
  "zip",
+]
+
+[[package]]
+name = "flash-r-video"
+version = "0.1.0"
+dependencies = [
+ "flash-r-common",
+ "windows",
+ "windows-core",
+ "winresource",
 ]
 
 [[package]]

@@ -133,6 +133,7 @@ pub struct Config {
     pub pause_on_battery: bool,
     pub pause_on_lock_or_rdp: bool,
     pub low_end_mode: bool,
+    pub auto_optimize: bool,
     pub target_fps: u32,
     pub quality: QualityPreset,
     pub mute_by_default: bool,
@@ -167,7 +168,8 @@ impl Default for Config {
             pause_on_battery: true,
             pause_on_lock_or_rdp: true,
             low_end_mode: false,
-            target_fps: 60,
+            auto_optimize: true,
+            target_fps: 30,
             quality: QualityPreset::Auto,
             mute_by_default: true,
             volume: 1.0,
@@ -235,7 +237,7 @@ impl Config {
 
     pub fn deep_sleep_ms(&self) -> u64 {
         if self.occlusion_timeout_sec == 0 {
-            8_000
+            2_000
         } else {
             self.occlusion_timeout_sec as u64 * 1000
         }
@@ -296,6 +298,7 @@ impl Config {
             "pauseonbattery" => self.pause_on_battery = parse_bool(value)?,
             "pauseonlockorrdp" => self.pause_on_lock_or_rdp = parse_bool(value)?,
             "lowendmode" => self.low_end_mode = parse_bool(value)?,
+            "autooptimize" => self.auto_optimize = parse_bool(value)?,
             "targetfps" => self.target_fps = value.parse::<u32>().map_err(|_| "Expected integer 30 or 60")?,
             "quality" => {
                 self.quality = match value.trim().to_ascii_lowercase().as_str() {
@@ -368,7 +371,8 @@ mod tests {
         assert_eq!(cfg.auto_pause_mode, AutoPauseMode::MaximizedFullscreen);
         assert!(cfg.pause_on_battery);
         assert_eq!(cfg.scaling, ScalingMode::Cover);
-        assert_eq!(cfg.target_fps, 60);
+        assert_eq!(cfg.target_fps, 30);
+        assert!(cfg.auto_optimize);
         assert!(cfg.mute_by_default);
         assert!(cfg.check_for_updates_on_launch);
         assert_eq!(cfg.update_repo, "jahid-ekbal/flash-r");
@@ -400,7 +404,7 @@ mod tests {
         std::fs::write(dir.join("config.json"), "{broken json").unwrap();
         let paths = AppPaths::from_roots(true, dir.clone(), dir.clone(), dir.clone());
         let loaded = Config::load(&paths);
-        assert_eq!(loaded.target_fps, 60);
+        assert_eq!(loaded.target_fps, 30);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

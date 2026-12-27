@@ -11,6 +11,7 @@ pub mod paths;
 pub const APP_NAME: &str = "Flash-R";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const ENGINE_EXE_NAME: &str = "flash-r-engine.exe";
+pub const VIDEO_EXE_NAME: &str = "flash-r-video.exe";
 pub const CLI_EXE_NAME: &str = "flash-r.exe";
 pub const INSTALLER_EXE_NAME: &str = "Flash-R-Installer.exe";
 pub const PORTABLE_FLAG_NAME: &str = "portable.flag";

@@ -2,7 +2,7 @@ use crate::doctor::run_doctor;
 use crate::net::http::HttpClient;
 use crate::net::updater::{apply_update, check_for_update};
 use crate::providers::{ProviderKind, list_from_provider, resolve_provider_item};
-use crate::transcode::optimize_video;
+use crate::transcode::{optimize_video, optimize_video_opts, probe_video_info};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{Shell, generate};
 use flash_r_common::autostart;
@@ -207,7 +207,30 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
     match cmd {
         Commands::Set { target, monitor, mode, scaling } => {
             let mut cfg = Config::load(paths);
-            let media_path = resolve_target_path(paths, &target)?;
+            let mut media_path = resolve_target_path(paths, &target)?;
+            // Smart auto-optimize: downscale 4K / high-bitrate loops (> 6 Mbps) to match screen res.
+            if cfg.auto_optimize
+                && !media_path.to_ascii_lowercase().contains(".opt.")
+                && matches!(flash_r_common::media_types::classify_media_file(std::path::Path::new(&media_path)), Some(MediaKind::Video))
+                && let Some((w, h, est_br)) = probe_video_info(std::path::Path::new(&media_path))
+                && (h > 1080 || est_br > 6_000_000)
+            {
+                let target_h = if cfg.low_end_mode { 720 } else { 1080 };
+                let stem = std::path::Path::new(&media_path).file_stem().and_then(|s| s.to_str()).unwrap_or("video");
+                let existing_opt = std::path::Path::new(&media_path).with_file_name(format!("{stem}.opt.mp4"));
+                if existing_opt.exists() {
+                    media_path = existing_opt.to_string_lossy().to_string();
+                } else if let Ok(res) = optimize_video_opts(
+                    std::path::Path::new(&media_path),
+                    target_h,
+                    cfg.target_fps,
+                    cfg.mute_by_default,
+                    |_| {},
+                ) {
+                    let _ = (w, h);
+                    media_path = res.output_path.to_string_lossy().to_string();
+                }
+            }
             if let Some(m) = mode {
                 cfg.mode = LayoutMode::parse(&m).ok_or("Invalid mode (span|per-monitor|clone)")?;
             }
@@ -301,8 +324,9 @@ pub fn dispatch(cli: Cli, paths: &AppPaths) -> Result<(), String> {
                 let resp = send_request(&IpcRequest::Status)?;
                 let human = if let Some(ref st) = resp.status {
                     format!(
-                        "Running (PID {}) · Mode: {} · Scaling: {} · Private: {:.2} MB · Working Set: {:.2} MB · Monitors: {}",
+                        "Running (PID {}) · Helpers: {:?} · Mode: {} · Scaling: {} · Daemon Priv: {:.2} MB · WS: {:.2} MB · Monitors: {}",
                         st.pid,
+                        st.helper_pids,
                         st.mode,
                         st.scaling,
                         st.private_bytes as f64 / (1024.0 * 1024.0),

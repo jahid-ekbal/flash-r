@@ -67,6 +67,8 @@ pub struct EngineStatus {
     pub private_bytes: u64,
     pub working_set_bytes: u64,
     pub peak_working_set_bytes: u64,
+    #[serde(default)]
+    pub helper_pids: Vec<u32>,
     pub on_battery: bool,
     pub session_locked_or_rdp: bool,
     pub monitors: Vec<MonitorStatus>,

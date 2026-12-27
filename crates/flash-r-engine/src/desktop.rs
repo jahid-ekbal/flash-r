@@ -219,6 +219,7 @@ impl DesktopHost {
         Ok(hwnd)
     }
 
+    #[allow(dead_code)]
     pub fn position_pane(&self, hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
         let mut pt = POINT { x, y };
         unsafe {

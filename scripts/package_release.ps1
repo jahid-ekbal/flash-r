@@ -22,6 +22,7 @@ $stage = Join-Path $dist "portable_stage"
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item "target\release\flash-r.exe" $stage
 Copy-Item "target\release\flash-r-engine.exe" $stage
+Copy-Item "target\release\flash-r-video.exe" $stage
 Copy-Item "LICENSE" $stage
 Copy-Item "README.md" $stage
 New-Item -ItemType File -Force -Path (Join-Path $stage "portable.flag") | Out-Null

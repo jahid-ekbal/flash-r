@@ -6,7 +6,6 @@ mod memory;
 mod occlusion;
 mod render_anim;
 mod render_static;
-mod render_video;
 mod tray;
 
 use desktop::{DesktopHost, destroy_pane};
@@ -16,7 +15,7 @@ use flash_r_common::ipc::{
     create_reload_event, create_stop_event,
 };
 use flash_r_common::log;
-use flash_r_common::media_types::{MediaKind, classify_media_file};
+use flash_r_common::media_types::{MediaKind, ScalingMode, classify_media_file};
 use flash_r_common::monitors::{MonitorInfo, enumerate_monitors, virtual_screen_rect};
 use flash_r_common::paths::AppPaths;
 use flash_r_common::to_wide;
@@ -24,10 +23,11 @@ use ipc_server::spawn_ipc_server;
 use occlusion::evaluate_occlusion;
 use render_anim::AnimPlayer;
 use render_static::{apply_static_on_monitor, apply_static_span_or_clone};
-use render_video::{SharedD3D, VideoPlayer};
 use std::collections::HashSet;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,14 +36,16 @@ use tray::{
     CMD_PAUSE_NEVER, CMD_TOGGLE_MUTE, CMD_TOGGLE_PAUSE, TrayIcon, WM_TRAY_ICON,
 };
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
-use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateEventW, CreateMutexW, ResetEvent, SetEvent, WaitForSingleObject,
+};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -54,6 +56,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 static FLAG_DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
 static FLAG_TASKBAR_CREATED: AtomicBool = AtomicBool::new(false);
 static FLAG_SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
@@ -61,16 +65,115 @@ static FLAG_TRAY_DBLCLK: AtomicBool = AtomicBool::new(false);
 static FLAG_TRAY_MENU: AtomicBool = AtomicBool::new(false);
 static mut TASKBAR_CREATED_MSG: u32 = 0;
 
+struct VideoHelper {
+    child: Child,
+    pid: u32,
+    stop_event: HANDLE,
+    pts_file: std::path::PathBuf,
+}
+
+impl VideoHelper {
+    #[allow(clippy::too_many_arguments)]
+    fn spawn(
+        helper_exe: &Path,
+        parent_hwnd: HWND,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        media_path: &str,
+        scaling: ScalingMode,
+        bg_hex: &str,
+        fps: u32,
+        speed: f64,
+        resume_pts: f64,
+        slot_id: usize,
+    ) -> Result<Self, String> {
+        if !helper_exe.exists() {
+            return Err(format!("Video helper missing at {}", helper_exe.display()));
+        }
+        let own_pid = std::process::id();
+        let stop_name = format!("Local\\FlashR_VStop_{own_pid}_{slot_id}");
+        let stop_w = to_wide(&stop_name);
+        let stop_event = unsafe {
+            let h = CreateEventW(None, true, false, PCWSTR(stop_w.as_ptr()))
+                .map_err(|e| format!("CreateEventW failed: {e}"))?;
+            let _ = ResetEvent(h);
+            h
+        };
+        let pts_file = std::env::temp_dir().join(format!("flashr_pts_{own_pid}_{slot_id}.txt"));
+        let _ = std::fs::remove_file(&pts_file);
+
+        let child = Command::new(helper_exe)
+            .creation_flags(CREATE_NO_WINDOW)
+            .args([
+                "--parent", &(parent_hwnd.0 as usize).to_string(),
+                "--parent-pid", &own_pid.to_string(),
+                "--x", &x.to_string(),
+                "--y", &y.to_string(),
+                "--w", &w.to_string(),
+                "--h", &h.to_string(),
+                "--path", media_path,
+                "--scaling", scaling.as_str(),
+                "--bg", bg_hex,
+                "--fps", &fps.to_string(),
+                "--speed", &format!("{speed:.3}"),
+                "--resume-pts", &format!("{resume_pts:.3}"),
+                "--stop-event", &stop_name,
+                "--pts-file", &pts_file.to_string_lossy(),
+            ])
+            .spawn()
+            .map_err(|e| format!("Failed spawning flash-r-video: {e}"))?;
+        let pid = child.id();
+        Ok(Self {
+            child,
+            pid,
+            stop_event,
+            pts_file,
+        })
+    }
+
+    fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn stop_and_get_pts(mut self) -> f64 {
+        unsafe {
+            let _ = SetEvent(self.stop_event);
+        }
+        let deadline = Instant::now() + Duration::from_millis(1200);
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        unsafe {
+            let _ = CloseHandle(self.stop_event);
+        }
+        let pts = std::fs::read_to_string(&self.pts_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let _ = std::fs::remove_file(&self.pts_file);
+        pts
+    }
+}
+
 enum ActiveMedia {
     None,
-    Static,
     Anim(AnimPlayer),
-    Video(VideoPlayer),
+    Video(VideoHelper),
 }
 
 struct MonitorPane {
+    slot_id: usize,
     key: String,
-    hwnd: HWND,
+    hwnd: Option<HWND>,
     x: i32,
     y: i32,
     w: i32,
@@ -90,13 +193,16 @@ struct MonitorPane {
 impl MonitorPane {
     fn unload_to_sleep(&mut self) {
         match std::mem::replace(&mut self.media, ActiveMedia::None) {
-            ActiveMedia::Video(v) => {
-                self.saved_pts_sec = v.shutdown();
+            ActiveMedia::Video(vh) => {
+                let pts = vh.stop_and_get_pts();
+                if pts > 0.0 {
+                    self.saved_pts_sec = pts;
+                }
             }
             ActiveMedia::Anim(a) => {
                 self.saved_frame = a.current_frame();
             }
-            ActiveMedia::Static | ActiveMedia::None => {}
+            ActiveMedia::None => {}
         }
         self.deep_sleep = true;
         memory::trim_working_set_once();
@@ -104,7 +210,9 @@ impl MonitorPane {
 
     fn destroy(mut self) {
         self.unload_to_sleep();
-        destroy_pane(self.hwnd);
+        if let Some(h) = self.hwnd.take() {
+            destroy_pane(h);
+        }
     }
 }
 
@@ -112,9 +220,9 @@ struct Engine {
     paths: AppPaths,
     cfg: Config,
     host: DesktopHost,
-    d3d: Option<SharedD3D>,
     monitors: Vec<MonitorInfo>,
     panes: Vec<MonitorPane>,
+    next_slot: usize,
     manual_paused: bool,
     muted: bool,
     volume: f32,
@@ -135,22 +243,16 @@ impl Engine {
             speed: cfg.playback_speed,
             cfg,
             host,
-            d3d: None,
             monitors,
             panes: Vec::new(),
+            next_slot: 1,
             manual_paused: false,
             last_occlusion_check: Instant::now() - Duration::from_secs(10),
             on_battery: false,
         };
         engine.rebuild_panes();
+        memory::trim_working_set_once();
         Ok(engine)
-    }
-
-    fn ensure_d3d(&mut self) -> Result<&SharedD3D, String> {
-        if self.d3d.is_none() {
-            self.d3d = Some(SharedD3D::init()?);
-        }
-        Ok(self.d3d.as_ref().unwrap())
     }
 
     fn clear_panes(&mut self) {
@@ -244,9 +346,7 @@ impl Engine {
                 }
             }
         }
-        if self.panes.is_empty() {
-            memory::trim_working_set_once();
-        }
+        memory::trim_working_set_once();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -271,19 +371,26 @@ impl Engine {
             if let Err(e) = res {
                 log::warn(&format!("Static wallpaper error: {e}"));
             }
-            memory::trim_working_set_once();
             return;
         }
 
-        let hwnd = match self.host.create_pane(x, y, w, h) {
-            Ok(h) => h,
-            Err(e) => {
-                log::err(&e);
-                return;
+        let hwnd = if kind == Some(MediaKind::Animated) {
+            match self.host.create_pane(x, y, w, h) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    log::err(&e);
+                    return;
+                }
             }
+        } else {
+            None // Video helper creates its own minimal child HWND under host_hwnd.
         };
 
-        let mut pane = MonitorPane {
+        let slot_id = self.next_slot;
+        self.next_slot += 1;
+
+        let pane = MonitorPane {
+            slot_id,
             key,
             hwnd,
             x,
@@ -296,43 +403,42 @@ impl Engine {
             media: ActiveMedia::None,
             occluded: false,
             occluded_since: None,
-            deep_sleep: false,
+            deep_sleep: true, // Loaded only if currently unoccluded on first tick!
             saved_pts_sec: 0.0,
             saved_frame: 0,
             manual_paused: false,
         };
-        self.load_pane_media(&mut pane);
         self.panes.push(pane);
     }
 
     fn load_pane_media(&mut self, pane: &mut MonitorPane) {
         match pane.kind {
             Some(MediaKind::Video) => {
-                if let Err(e) = self.ensure_d3d() {
-                    log::err(&format!("D3D11 init failed: {e}"));
-                    return;
-                }
-                let d3d = self.d3d.as_ref().unwrap();
-                match VideoPlayer::open(
-                    d3d,
-                    pane.hwnd,
-                    pane.w as u32,
-                    pane.h as u32,
+                let helper_exe = self.paths.video_exe();
+                match VideoHelper::spawn(
+                    &helper_exe,
+                    self.host.host_hwnd,
+                    pane.x,
+                    pane.y,
+                    pane.w,
+                    pane.h,
                     &pane.media_path,
-                    self.muted,
-                    self.volume,
+                    self.cfg.scaling,
+                    &self.cfg.letterbox_color,
+                    self.cfg.target_fps,
                     self.speed,
                     pane.saved_pts_sec,
+                    pane.slot_id,
                 ) {
-                    Ok(v) => {
-                        pane.media = ActiveMedia::Video(v);
-                        pane.deep_sleep = false;
+                    Ok(vh) => {
                         log::info(&format!(
-                            "Loaded video on '{}' (resume={:.2}s): {}",
-                            pane.key, pane.saved_pts_sec, pane.media_path
+                            "Spawned video helper PID {} on '{}' (resume={:.2}s)",
+                            vh.pid, pane.key, pane.saved_pts_sec
                         ));
+                        pane.media = ActiveMedia::Video(vh);
+                        pane.deep_sleep = false;
                     }
-                    Err(e) => log::err(&format!("Video open failed ({}): {e}", pane.media_path)),
+                    Err(e) => log::err(&format!("Video helper spawn failed: {e}")),
                 }
             }
             Some(MediaKind::Animated) => match AnimPlayer::open(&pane.media_path, pane.saved_frame) {
@@ -346,10 +452,7 @@ impl Engine {
                 }
                 Err(e) => log::err(&format!("Anim open failed ({}): {e}", pane.media_path)),
             },
-            Some(MediaKind::Image) => {
-                pane.media = ActiveMedia::Static;
-            }
-            None => log::warn(&format!("Unsupported media file: {}", pane.media_path)),
+            _ => {}
         }
     }
 
@@ -359,38 +462,12 @@ impl Engine {
         self.volume = self.cfg.volume;
         self.speed = self.cfg.playback_speed;
         self.rebuild_panes();
-    }
-
-    fn apply_audio_speed(&mut self) {
-        for p in &self.panes {
-            if let ActiveMedia::Video(v) = &p.media {
-                v.set_muted(self.muted, self.volume);
-                v.set_speed(self.speed);
-            }
-        }
+        self.last_occlusion_check = Instant::now() - Duration::from_secs(10);
     }
 
     fn handle_display_change(&mut self) {
         self.monitors = enumerate_monitors();
-        for p in &mut self.panes {
-            if p.key == "span" {
-                let v = virtual_screen_rect();
-                p.x = v.left;
-                p.y = v.top;
-                p.w = v.width;
-                p.h = v.height;
-            } else if let Some(m) = self.monitors.iter().find(|m| m.device == p.key) {
-                p.x = m.left;
-                p.y = m.top;
-                p.w = m.width();
-                p.h = m.height();
-                p.dpi = m.dpi;
-            }
-            self.host.position_pane(p.hwnd, p.x, p.y, p.w, p.h);
-            if let ActiveMedia::Video(v) = &mut p.media {
-                v.resize(p.w as u32, p.h as u32);
-            }
-        }
+        self.rebuild_panes();
     }
 
     fn reattach_explorer(&mut self) {
@@ -404,14 +481,14 @@ impl Engine {
 
     fn build_status(&self) -> EngineStatus {
         let (priv_b, ws_b, peak_b) = memory::current_memory_stats();
+        let mut helper_pids = Vec::new();
         let monitors = self
             .panes
             .iter()
             .map(|p| {
-                let pos = match &p.media {
-                    ActiveMedia::Video(v) => v.position_sec(),
-                    _ => p.saved_pts_sec,
-                };
+                if let ActiveMedia::Video(vh) = &p.media {
+                    helper_pids.push(vh.pid);
+                }
                 MonitorStatus {
                     device: p.key.clone(),
                     width: p.w,
@@ -422,7 +499,7 @@ impl Engine {
                     paused: p.manual_paused || self.manual_paused || p.occluded,
                     occluded: p.occluded,
                     deep_sleep: p.deep_sleep,
-                    position_sec: pos,
+                    position_sec: p.saved_pts_sec,
                     fps: self.cfg.target_fps as f32,
                 }
             })
@@ -441,6 +518,7 @@ impl Engine {
             private_bytes: priv_b,
             working_set_bytes: ws_b,
             peak_working_set_bytes: peak_b,
+            helper_pids,
             on_battery: self.on_battery,
             session_locked_or_rdp: FLAG_SESSION_LOCKED.load(Ordering::Acquire),
             monitors,
@@ -455,17 +533,13 @@ impl Engine {
                     for p in &mut self.panes {
                         if p.key.eq_ignore_ascii_case(&id) {
                             p.manual_paused = true;
-                            if let ActiveMedia::Video(v) = &p.media {
-                                v.set_paused(true);
-                            }
+                            p.unload_to_sleep();
                         }
                     }
                 } else {
                     self.manual_paused = true;
-                    for p in &self.panes {
-                        if let ActiveMedia::Video(v) = &p.media {
-                            v.set_paused(true);
-                        }
+                    for p in &mut self.panes {
+                        p.unload_to_sleep();
                     }
                 }
                 IpcResponse::ok("paused")
@@ -475,19 +549,12 @@ impl Engine {
                     for p in &mut self.panes {
                         if p.key.eq_ignore_ascii_case(&id) {
                             p.manual_paused = false;
-                            if let ActiveMedia::Video(v) = &p.media {
-                                v.set_paused(false);
-                            }
                         }
                     }
                 } else {
                     self.manual_paused = false;
-                    for p in &self.panes {
-                        if let ActiveMedia::Video(v) = &p.media {
-                            v.set_paused(false);
-                        }
-                    }
                 }
+                self.last_occlusion_check = Instant::now() - Duration::from_secs(10);
                 IpcResponse::ok("resumed")
             }
             IpcRequest::Toggle { monitor } => {
@@ -514,21 +581,19 @@ impl Engine {
                 self.muted = muted;
                 self.cfg.mute_by_default = muted;
                 let _ = self.cfg.save(&self.paths);
-                self.apply_audio_speed();
                 IpcResponse::ok(if muted { "muted" } else { "unmuted" })
             }
             IpcRequest::SetVolume { volume } => {
                 self.volume = volume.clamp(0.0, 1.0);
                 self.cfg.volume = self.volume;
                 let _ = self.cfg.save(&self.paths);
-                self.apply_audio_speed();
                 IpcResponse::ok(format!("volume={:.0}%", self.volume * 100.0))
             }
             IpcRequest::SetSpeed { speed } => {
                 self.speed = speed.clamp(0.25, 4.0);
                 self.cfg.playback_speed = self.speed;
                 let _ = self.cfg.save(&self.paths);
-                self.apply_audio_speed();
+                self.reload_config();
                 IpcResponse::ok(format!("speed={:.2}x", self.speed))
             }
             IpcRequest::SetAutoPause { mode } => {
@@ -581,32 +646,32 @@ impl Engine {
                     if !self.panes[i].occluded {
                         self.panes[i].occluded = true;
                         self.panes[i].occluded_since = Some(now);
-                        if let ActiveMedia::Video(v) = &self.panes[i].media {
-                            v.set_paused(true);
-                        }
-                    } else if !self.panes[i].deep_sleep
-                        && let Some(since) = self.panes[i].occluded_since
-                        && now.duration_since(since).as_millis() as u64 >= deep_ms
+                    }
+                    if !self.panes[i].deep_sleep
+                        && (self.manual_paused
+                            || self.panes[i].manual_paused
+                            || self.panes[i]
+                                .occluded_since
+                                .map(|s| now.duration_since(s).as_millis() as u64 >= deep_ms)
+                                .unwrap_or(false))
                     {
                         self.panes[i].unload_to_sleep();
                     }
-                } else if self.panes[i].occluded {
+                } else {
                     self.panes[i].occluded = false;
                     self.panes[i].occluded_since = None;
+                    let dead_video = if let ActiveMedia::Video(vh) = &mut self.panes[i].media {
+                        !vh.is_alive()
+                    } else {
+                        false
+                    };
+                    if dead_video {
+                        self.panes[i].unload_to_sleep();
+                    }
                     if self.panes[i].deep_sleep {
                         to_wake.push(i);
-                    } else if let ActiveMedia::Video(v) = &self.panes[i].media {
-                        v.set_paused(false);
                     }
                 }
-            }
-
-            if !self.panes.is_empty()
-                && self.panes.iter().all(|p| p.deep_sleep || !matches!(p.media, ActiveMedia::Video(_)))
-                && self.d3d.is_some()
-            {
-                self.d3d = None;
-                memory::trim_working_set_once();
             }
 
             for i in to_wake.into_iter().rev() {
@@ -616,30 +681,20 @@ impl Engine {
             }
         }
 
-        if self.panes.is_empty() {
-            return Duration::from_millis(250);
-        }
-
-        let mut next_sleep = Duration::from_millis(120);
+        let mut next_sleep = Duration::from_millis(200);
         let scaling = self.cfg.scaling;
         let bg = self.cfg.letterbox_color.clone();
-        let fps = self.cfg.target_fps;
         let speed = self.speed;
 
         for p in &mut self.panes {
             if p.occluded || p.manual_paused || self.manual_paused || p.deep_sleep {
                 continue;
             }
-            match &mut p.media {
-                ActiveMedia::Video(v) => {
-                    v.tick(scaling, &bg, fps);
-                    next_sleep = next_sleep.min(Duration::from_millis(1));
-                }
-                ActiveMedia::Anim(a) => {
-                    let wait = a.tick_and_paint(p.hwnd, p.w, p.h, scaling, &bg, speed);
-                    next_sleep = next_sleep.min(wait);
-                }
-                ActiveMedia::Static | ActiveMedia::None => {}
+            if let ActiveMedia::Anim(a) = &mut p.media
+                && let Some(hwnd) = p.hwnd
+            {
+                let wait = a.tick_and_paint(hwnd, p.w, p.h, scaling, &bg, speed);
+                next_sleep = next_sleep.min(wait);
             }
         }
         next_sleep
@@ -746,7 +801,7 @@ fn main() {
     let _ = paths.ensure_dirs();
     log::init(&paths, "engine");
     log::info(&format!(
-        "Starting flash-r-engine v{} (portable={})",
+        "Starting flash-r-engine v{} (light daemon, portable={})",
         flash_r_common::APP_VERSION,
         paths.portable
     ));
@@ -756,7 +811,6 @@ fn main() {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
 
-    // Single-instance mutex
     let mutex_name = to_wide(ENGINE_MUTEX_NAME);
     let mutex = unsafe { CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr())) };
     let Ok(mutex) = mutex else {

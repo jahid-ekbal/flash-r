@@ -65,7 +65,7 @@ fn prompt_yes_no(label: &str, default_yes: bool) -> bool {
 }
 
 fn stop_running_processes() {
-    for exe in ["flash-r-engine.exe", "flash-r.exe"] {
+    for exe in ["flash-r-video.exe", "flash-r-engine.exe", "flash-r.exe"] {
         let _ = std::process::Command::new("taskkill")
             .args(["/F", "/IM", exe])
             .stdout(std::process::Stdio::null())
@@ -317,13 +317,16 @@ fn sha256_hex(bytes: &[u8]) -> String {
 fn extract_binaries_from_zip(zip_path: &Path, install_dir: &Path) -> Result<(), String> {
     let f = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
-    for name in ["flash-r.exe", "flash-r-engine.exe", "LICENSE", "README.md"] {
+    for name in ["flash-r.exe", "flash-r-engine.exe", "flash-r-video.exe", "LICENSE", "README.md"] {
         if let Ok(mut entry) = archive.by_name(name) {
             write_stream_with_retry(&mut entry, &install_dir.join(name))?;
         }
     }
-    if !install_dir.join("flash-r.exe").exists() || !install_dir.join("flash-r-engine.exe").exists() {
-        return Err("Archive did not contain flash-r.exe and flash-r-engine.exe.".into());
+    if !install_dir.join("flash-r.exe").exists()
+        || !install_dir.join("flash-r-engine.exe").exists()
+        || !install_dir.join("flash-r-video.exe").exists()
+    {
+        return Err("Archive did not contain flash-r.exe, flash-r-engine.exe, and flash-r-video.exe.".into());
     }
     Ok(())
 }
@@ -370,12 +373,14 @@ fn install_flow(args: &[String]) -> Result<(), String> {
     let self_dir = self_exe.parent().unwrap_or_else(|| Path::new("."));
     let sibling_cli = self_dir.join("flash-r.exe");
     let sibling_eng = self_dir.join("flash-r-engine.exe");
+    let sibling_vid = self_dir.join("flash-r-video.exe");
     let sibling_zip = self_dir.join("flash-r-portable.zip");
 
-    if sibling_cli.exists() && sibling_eng.exists() {
+    if sibling_cli.exists() && sibling_eng.exists() && sibling_vid.exists() {
         println!("  Using sibling binaries in {}", self_dir.display());
         copy_with_retry(&sibling_cli, &install_dir.join("flash-r.exe"))?;
         copy_with_retry(&sibling_eng, &install_dir.join("flash-r-engine.exe"))?;
+        copy_with_retry(&sibling_vid, &install_dir.join("flash-r-video.exe"))?;
     } else if sibling_zip.exists() {
         println!("  Extracting sibling flash-r-portable.zip...");
         extract_binaries_from_zip(&sibling_zip, &install_dir)?;
@@ -485,8 +490,10 @@ fn uninstall_flow(args: &[String]) -> Result<(), String> {
     for f in [
         "flash-r.exe",
         "flash-r-engine.exe",
+        "flash-r-video.exe",
         "flash-r.exe.old",
         "flash-r-engine.exe.old",
+        "flash-r-video.exe.old",
         "LICENSE",
         "README.md",
     ] {

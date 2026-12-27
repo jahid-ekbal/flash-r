@@ -8,7 +8,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_VERSION, MFAudioFormat_AAC, MFCreateAttributes,
     MFCreateMediaType, MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL,
     MFMediaType_Video, MFShutdown, MFStartup, MFVideoFormat_H264, MFVideoFormat_NV12,
-    MFVideoInterlace_Progressive,
+    MFVideoInterlace_Progressive, eAVEncH264VProfile_Main,
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::PCWSTR;
@@ -30,6 +30,42 @@ pub struct TranscodeResult {
 pub fn optimize_video<F>(
     input_path: &Path,
     target_height: u32,
+    on_progress: F,
+) -> Result<TranscodeResult, String>
+where
+    F: FnMut(u8),
+{
+    optimize_video_opts(input_path, target_height, 30, true, on_progress)
+}
+
+/// Probe `(width, height, duration_sec, bitrate_bps)` quickly without transcoding.
+pub fn probe_video_info(input_path: &Path) -> Option<(u32, u32, u64)> {
+    let file_len = std::fs::metadata(input_path).ok()?.len();
+    let in_w_str = to_wide(&input_path.to_string_lossy());
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _ = MFStartup(MF_VERSION, 0);
+        let reader: IMFSourceReader =
+            MFCreateSourceReaderFromURL(PCWSTR(in_w_str.as_ptr()), None).ok()?;
+        let native_v = reader
+            .GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0)
+            .ok()?;
+        let (w, h) = unpack_u64_pair(native_v.GetUINT64(&MF_MT_FRAME_SIZE).ok()?);
+        let avg_br = native_v.GetUINT32(&MF_MT_AVG_BITRATE).unwrap_or(0) as u64;
+        let _ = MFShutdown();
+        let est_br = if avg_br > 0 { avg_br } else { file_len * 8 / 15 };
+        Some((w, h, est_br))
+    }
+}
+
+/// Low-DPB H.264 optimizer: tight bitrate (`1.5 Mbps` @ 720p30, `3.0 Mbps` @ 1080p30),
+/// Main profile, zero B-frames (smaller decoder reference pool in integrated GPU RAM),
+/// optional audio drop when wallpaper is muted.
+pub fn optimize_video_opts<F>(
+    input_path: &Path,
+    target_height: u32,
+    target_fps: u32,
+    drop_audio: bool,
     mut on_progress: F,
 ) -> Result<TranscodeResult, String>
 where
@@ -71,12 +107,19 @@ where
                 .GetUINT64(&MF_MT_FRAME_RATE)
                 .unwrap_or((30u64 << 32) | 1),
         );
-        let fps = (fps_n as f64 / fps_d.max(1) as f64).clamp(15.0, 120.0);
+        let src_fps = (fps_n as f64 / fps_d.max(1) as f64).clamp(15.0, 120.0);
+        let out_fps = (src_fps.min(target_fps.max(15) as f64).round() as u32).clamp(15, 60);
 
         let out_h = target_height.min(in_h).max(240) & !1;
         let out_w = ((in_w as u64 * out_h as u64 / in_h.max(1) as u64) as u32).max(2) & !1;
-        let bitrate = (((out_w as u64) * (out_h as u64) * (fps as u64)) / 8)
-            .clamp(800_000, 8_000_000) as u32;
+        // Lean wallpaper bitrate: fits comfortably in OS page cache (0 MB/s disk after first loop).
+        let bitrate: u32 = if out_h <= 720 {
+            1_600_000
+        } else if out_h <= 1080 {
+            3_000_000
+        } else {
+            5_500_000
+        };
 
         // Ask SourceReader to decode straight to NV12 at native or target size.
         let dec_vtype: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
@@ -107,8 +150,11 @@ where
             .SetUINT64(&MF_MT_FRAME_SIZE, pack_u64_pair(out_w, out_h))
             .map_err(|e| e.to_string())?;
         out_vtype
-            .SetUINT64(&MF_MT_FRAME_RATE, pack_u64_pair(fps_n.max(1), fps_d.max(1)))
+            .SetUINT64(&MF_MT_FRAME_RATE, pack_u64_pair(out_fps, 1))
             .map_err(|e| e.to_string())?;
+        out_vtype
+            .SetUINT32(&windows::Win32::Media::MediaFoundation::MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32)
+            .ok();
         out_vtype
             .SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u64_pair(1, 1))
             .map_err(|e| e.to_string())?;
@@ -124,10 +170,11 @@ where
             .SetInputMediaType(v_stream, &actual_in_v, None)
             .map_err(|e| format!("SetInputMediaType video failed: {e}"))?;
 
-        // Preserve compatible AAC audio stream if present.
+        // Preserve compatible AAC audio stream only when requested (keeps muted loops tiny).
         let mut a_stream: Option<u32> = None;
-        if let Ok(in_atype) =
-            reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32, 0)
+        if !drop_audio
+            && let Ok(in_atype) =
+                reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32, 0)
             && in_atype.GetGUID(&MF_MT_SUBTYPE).ok() == Some(MFAudioFormat_AAC)
             && let Ok(idx) = writer.AddStream(&in_atype)
             && writer.SetInputMediaType(idx, &in_atype, None).is_ok()

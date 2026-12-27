@@ -1,4 +1,4 @@
-use crate::{CLI_EXE_NAME, ENGINE_EXE_NAME, PORTABLE_FLAG_NAME};
+use crate::{CLI_EXE_NAME, ENGINE_EXE_NAME, PORTABLE_FLAG_NAME, VIDEO_EXE_NAME};
 use std::path::{Path, PathBuf};
 
 /// Resolved storage directories for Flash-R (hybrid portable/installed layout).
@@ -70,6 +70,10 @@ impl AppPaths {
 
     pub fn engine_exe(&self) -> PathBuf {
         self.exe_dir.join(ENGINE_EXE_NAME)
+    }
+
+    pub fn video_exe(&self) -> PathBuf {
+        self.exe_dir.join(VIDEO_EXE_NAME)
     }
 
     pub fn cli_exe(&self) -> PathBuf {

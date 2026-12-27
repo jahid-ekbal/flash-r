@@ -1,7 +1,7 @@
 use crate::net::http::{HttpClient, sha256_file_hex};
 use flash_r_common::ipc::stop_engine;
 use flash_r_common::paths::AppPaths;
-use flash_r_common::{APP_VERSION, CLI_EXE_NAME, ENGINE_EXE_NAME, to_wide};
+use flash_r_common::{APP_VERSION, CLI_EXE_NAME, ENGINE_EXE_NAME, VIDEO_EXE_NAME, to_wide};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
@@ -34,7 +34,7 @@ pub struct UpdateInfo {
 }
 
 pub fn cleanup_old_binaries(paths: &AppPaths) {
-    for name in [CLI_EXE_NAME, ENGINE_EXE_NAME] {
+    for name in [CLI_EXE_NAME, ENGINE_EXE_NAME, VIDEO_EXE_NAME] {
         let old = paths.exe_dir.join(format!("{name}.old"));
         if old.exists() {
             let _ = std::fs::remove_file(old);
@@ -118,25 +118,29 @@ where
 
     let new_cli = extract_dir.join(CLI_EXE_NAME);
     let new_eng = extract_dir.join(ENGINE_EXE_NAME);
-    if !new_cli.exists() || !new_eng.exists() {
+    let new_vid = extract_dir.join(VIDEO_EXE_NAME);
+    if !new_cli.exists() || !new_eng.exists() || !new_vid.exists() {
         let _ = std::fs::remove_dir_all(&stage_dir);
-        return Err("Update archive is missing flash-r.exe or flash-r-engine.exe.".to_string());
+        return Err("Update archive is missing flash-r.exe, flash-r-engine.exe, or flash-r-video.exe.".to_string());
     }
 
     let _ = stop_engine();
-    swap_with_rollback(&paths.exe_dir, &new_cli, &new_eng)?;
+    swap_with_rollback(&paths.exe_dir, &new_cli, &new_eng, &new_vid)?;
     let _ = std::fs::remove_dir_all(&stage_dir);
     Ok(())
 }
 
-fn swap_with_rollback(exe_dir: &Path, new_cli: &Path, new_eng: &Path) -> Result<(), String> {
+fn swap_with_rollback(exe_dir: &Path, new_cli: &Path, new_eng: &Path, new_vid: &Path) -> Result<(), String> {
     let cli_dst = exe_dir.join(CLI_EXE_NAME);
     let eng_dst = exe_dir.join(ENGINE_EXE_NAME);
+    let vid_dst = exe_dir.join(VIDEO_EXE_NAME);
     let cli_old = exe_dir.join(format!("{CLI_EXE_NAME}.old"));
     let eng_old = exe_dir.join(format!("{ENGINE_EXE_NAME}.old"));
+    let vid_old = exe_dir.join(format!("{VIDEO_EXE_NAME}.old"));
 
     let _ = std::fs::remove_file(&cli_old);
     let _ = std::fs::remove_file(&eng_old);
+    let _ = std::fs::remove_file(&vid_old);
 
     if cli_dst.exists() {
         std::fs::rename(&cli_dst, &cli_old).map_err(|e| format!("Backup cli failed: {e}"))?;
@@ -147,16 +151,28 @@ fn swap_with_rollback(exe_dir: &Path, new_cli: &Path, new_eng: &Path) -> Result<
         let _ = std::fs::rename(&cli_old, &cli_dst);
         return Err(format!("Backup engine failed: {e}"));
     }
-
-    if let Err(e) = std::fs::copy(new_cli, &cli_dst).and_then(|_| std::fs::copy(new_eng, &eng_dst)) {
-        let _ = std::fs::remove_file(&cli_dst);
-        let _ = std::fs::remove_file(&eng_dst);
+    if vid_dst.exists()
+        && let Err(e) = std::fs::rename(&vid_dst, &vid_old)
+    {
         let _ = std::fs::rename(&cli_old, &cli_dst);
         let _ = std::fs::rename(&eng_old, &eng_dst);
+        return Err(format!("Backup video helper failed: {e}"));
+    }
+
+    if let Err(e) = std::fs::copy(new_cli, &cli_dst)
+        .and_then(|_| std::fs::copy(new_eng, &eng_dst))
+        .and_then(|_| std::fs::copy(new_vid, &vid_dst))
+    {
+        let _ = std::fs::remove_file(&cli_dst);
+        let _ = std::fs::remove_file(&eng_dst);
+        let _ = std::fs::remove_file(&vid_dst);
+        let _ = std::fs::rename(&cli_old, &cli_dst);
+        let _ = std::fs::rename(&eng_old, &eng_dst);
+        let _ = std::fs::rename(&vid_old, &vid_dst);
         return Err(format!("Swap failed (rolled back): {e}"));
     }
 
-    for old in [&cli_old, &eng_old] {
+    for old in [&cli_old, &eng_old, &vid_old] {
         if old.exists() {
             let w = to_wide(&old.to_string_lossy());
             unsafe {

@@ -24,7 +24,7 @@
 
 ## Highlights
 
-- **Two-Binary Ultra-Light Architecture**: `flash-r-engine.exe` contains only native Win32, Direct3D 11, DXGI, Media Foundation, and single-frame streaming decoders—zero networking, zero CLI parser, zero TUI overhead in the background.
+- **Three-Binary Ultra-Light Architecture**: `flash-r-engine.exe` (**0.27–0.41 MB** TaskMgr Private WS) contains zero D3D11, zero Media Foundation, zero networking, and zero TUI code. Only when a video is visibly unoccluded does it spawn the ephemeral **`flash-r-video.exe`** (**266 KB**) helper—terminating it cleanly after 2 seconds of pause/occlusion so 100% of GPU driver DLLs return to **0 bytes**.
 - **Static Images, Animated Images & Hardware Video**:
   - Static images (`PNG`, `JPG`, `WebP`, `BMP`) handed off natively via `IDesktopWallpaper` / `SPI_SETDESKWALLPAPER` (~0 MB extra RAM, 0% CPU, 0% GPU).
   - Animated images (`GIF`, `APNG`, Animated `WebP`) decoded **one frame at a time** (never caching full frame stacks in RAM).
@@ -47,7 +47,7 @@ flowchart TD
     Engine["flash-r-engine.exe (Minimal Background Daemon)"]
     Static["IDesktopWallpaper / SPI_SETDESKWALLPAPER"]
     Anim["Single-Frame Streaming GIF / WebP / APNG"]
-    Video["IMFMediaEngine + Waitable DXGI Flip SwapChain"]
+    Video["flash-r-video.exe (Ephemeral IMFSourceReader + NV12 VideoProcessorBlt)"]
     Desktop["Progman / WorkerW (Win10 & Win11 24H2+)"]
 
     CLI -->|"Named Pipe \\\\.\\pipe\\FlashR_IPC"| Engine
@@ -66,19 +66,17 @@ flowchart TD
 
 Benchmarks are measured reproducibly with [`scripts/bench.ps1`](scripts/bench.ps1) separating **Private Bytes** (Rust heap/private allocations) from **Total Working Set** (which also includes OS and GPU driver DLLs mapped by Windows Media Foundation).
 
-Measured on **Windows 11 Build 26300 (26H2)** · 20 logical cores · 15 GB RAM · Intel(R) UHD Graphics 770 (integrated) using [`scripts/bench.ps1`](scripts/bench.ps1):
+Measured on **Windows 11 Build 26300 (26H2)** · 20 logical cores · 15 GB RAM · Intel(R) UHD Graphics 770 (integrated) using [`scripts/bench.ps1`](scripts/bench.ps1) (reporting **Task Manager Private Working Set**):
 
-| Mode | Avg Private Bytes | Avg Working Set | Peak Working Set | Avg CPU | GPU Engine Sum |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Idle Engine (trimmed)** | **2.02 MB** | **0.55 – 0.80 MB** | **0.80 MB** | **0%** | **0%** |
-| **Animated GIF (streaming)** | **2.07 MB** | **12.47 MB** | **12.47 MB** | **0.02%** | **0%** |
-| **Active CC0 MP4 (`960×540`)** | **138.19 MB** *(incl. MF + GPU driver)* | **121.78 MB** | **122.23 MB** | **0.05%** | **3.86%** |
-| **Active Optimized MP4 (`640×360`)** | **132.70 MB** *(incl. MF + GPU driver)* | **116.57 MB** | **116.64 MB** | **0%** | **3.74%** |
-| **Active MoeWalls Optimized (`1080p30`, 13.45 MB)** | **159.62 MB** *(incl. MF + GPU driver)* | **115.33 MB** | **115.52 MB** | **0%** | **13.35%** *(0% 3D)* |
-| **Active MoeWalls Raw (`4K`, 64.8 MB)** | **222.55 – 238.38 MB** *(incl. MF + GPU driver)* | **158.18 – 232.79 MB** | **249.21 MB** | **0.37 – 0.76%** | **41 – 44.5%** *(0% 3D)* |
-| **Deep-Sleep Paused Video (`d3d` released)** | **39.86 MB** *(down 70%)* | **0.94 – 3.36 MB** | **3.36 MB** | **0%** | **0%** |
+| Mode | TaskMgr Private WS | Total WS | Commit | Disk | CPU | GPU (Decode / Proc / 3D) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Paused / Maximized / Fullscreen (`flash-r-engine`)** | **0.27 MB** | **1.07 MB** | **1.83 MB** | **0 MB/s** | **0%** | **0% / 0% / 0%** (`flash-r-video` exited!) |
+| **Active `1080p30` Opt. (`flash-r-engine` + `flash-r-video`)** | **0.41 + 20.73 MB** *(17.5 MB w/o sync wait)* | **2.19 + 26.23 MB** | 1.83 + 154.8 MB | **0.82 MB/s** | **0.21%** | **2.85% / 2.48% / 0%** |
+| **Before Optimization: Raw 4K Screenshot (`64.8 MB`)** | **305.0 MB** *(peak)* | — | — | **6.1 MB/s** | 0.3% | **19.2% / 10.8% / 0%** (steady) |
+| **Before Optimization: Monolithic `MFMediaEngine` (`1080p30`)** | 74.98 MB | 97.46 MB | 225.0 MB | cached | 0% | 0.96% / 0.11% / 0% |
+| **Animated GIF (streaming)** | **~2.0 MB** | 12.47 MB | — | 0 MB/s | **0.02%** | **0% / 0% / 0%** |
 
-> *Tip:* Run `flash-r optimize <path> --height 1080` on 4K downloads. On `mw-dark-night-flowers.mp4`, downscaling 4K (64.8 MB) → 1080p (13.45 MB) reduced GPU usage **3.3×** (44.5% → 13.35%) and cut Working Set in half while keeping 3D GPU usage at **0%**. During pause/occlusion past the deep-sleep timeout, `Flash-R` releases the decoder and D3D11 device while retaining the exact playback timestamp (`pts`), dropping Working Set under **1–3.4 MB** and CPU/GPU to **0%**.
+> *Architecture Win:* Splitting video into the ephemeral `flash-r-video.exe` helper (direct `IMFSourceReader` + NV12 `ID3D11VideoProcessorBlt`, **no `MFMediaEngine.dll`**) plus low-DPB `1080p30` auto-optimization (**64.8 MB → 5.08 MB**) cut active Task Manager RAM **~15×** (`305 MB → 21 MB`), disk I/O **~7.4×**, GPU **~8×** (with **0% 3D**), and dropped paused/app-open RAM all the way to **`0.27 MB`**.
 
 ---
 

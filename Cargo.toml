@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/flash-r-common",
     "crates/flash-r-engine",
+    "crates/flash-r-video",
     "crates/flash-r-cli",
     "crates/flash-r-installer",
 ]
